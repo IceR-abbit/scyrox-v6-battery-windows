@@ -68,6 +68,14 @@ class DisplayState:
     stepped_at: float
 
 
+@dataclass(frozen=True)
+class CachedReading:
+    raw_level: int
+    target_level: int
+    voltage_mv: int
+    sampled_at: float
+
+
 def parse_properties(path: Path) -> dict[str, str]:
     properties: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -163,15 +171,43 @@ def load_display_state(path: Path, address: str) -> DisplayState | None:
     return state
 
 
-def save_display_state(path: Path, state: DisplayState) -> None:
+def load_cached_reading(path: Path) -> CachedReading | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        reading = CachedReading(
+            raw_level=int(data["raw_level"]),
+            target_level=int(data["target_level"]),
+            voltage_mv=int(data["voltage_mv"]),
+            sampled_at=float(data["sampled_at"]),
+        )
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+        return None
+    if not 0 <= reading.raw_level <= 100:
+        return None
+    if not 0 <= reading.target_level <= 100:
+        return None
+    if reading.voltage_mv < 0:
+        return None
+    return reading
+
+
+def save_battery_state(
+    path: Path,
+    display_state: DisplayState,
+    reading: CachedReading,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(
         json.dumps(
             {
-                "address": state.address,
-                "level": state.level,
-                "stepped_at": state.stepped_at,
+                "address": display_state.address,
+                "level": display_state.level,
+                "stepped_at": display_state.stepped_at,
+                "raw_level": reading.raw_level,
+                "target_level": reading.target_level,
+                "voltage_mv": reading.voltage_mv,
+                "sampled_at": reading.sampled_at,
             },
             separators=(",", ":"),
         ),
@@ -211,6 +247,35 @@ def device_address(online_response: bytes) -> str:
     return "".join(f"{value:02x}" for value in online_response[7:10])
 
 
+def cached_battery_result(
+    device: HidDevice,
+    path: Path,
+    address: str,
+) -> dict[str, object]:
+    display_state = load_display_state(path, address)
+    if display_state is None:
+        return {"connected": False, "mode": device.mode}
+
+    reading = load_cached_reading(path)
+    raw_level = reading.raw_level if reading is not None else display_state.level
+    target_level = (
+        reading.target_level if reading is not None else display_state.level
+    )
+    voltage_mv = reading.voltage_mv if reading is not None else 0
+    sampled_at = reading.sampled_at if reading is not None else display_state.stepped_at
+    return {
+        "connected": True,
+        "cached": True,
+        "mode": device.mode,
+        "level": display_state.level,
+        "raw_level": raw_level,
+        "target_level": target_level,
+        "charging": False,
+        "voltage_mv": voltage_mv,
+        "sampled_at": sampled_at,
+    }
+
+
 def read_response(file_descriptor: int, command: int) -> bytes:
     deadline = time.monotonic() + RESPONSE_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -242,7 +307,11 @@ def read_battery(device: HidDevice) -> dict[str, object]:
     try:
         online_response = transact(file_descriptor, ONLINE_COMMAND)
         if online_response[6] != 1:
-            return {"connected": False, "mode": device.mode}
+            return cached_battery_result(
+                device,
+                state_file_path(),
+                device_address(online_response),
+            )
         battery_response = transact(file_descriptor, BATTERY_COMMAND)
     finally:
         os.close(file_descriptor)
@@ -257,21 +326,28 @@ def read_battery(device: HidDevice) -> dict[str, object]:
     )
     address = device_address(online_response)
     path = state_file_path()
+    sampled_at = time.time()
     display_state = smooth_level(
         target_level,
-        time.time(),
+        sampled_at,
         load_display_state(path, address),
         address,
     )
-    save_display_state(path, display_state)
+    save_battery_state(
+        path,
+        display_state,
+        CachedReading(raw_level, target_level, voltage_mv, sampled_at),
+    )
     return {
         "connected": True,
+        "cached": False,
         "mode": device.mode,
         "level": display_state.level,
         "raw_level": raw_level,
         "target_level": target_level,
         "charging": charging,
         "voltage_mv": voltage_mv,
+        "sampled_at": sampled_at,
     }
 
 

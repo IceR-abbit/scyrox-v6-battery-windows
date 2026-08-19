@@ -13,7 +13,7 @@
     "Id": "com.mikezom.scyroxbattery",
     "License": "MIT",
     "Name": "Scyrox V6 Battery",
-    "Version": "1.1.0",
+    "Version": "1.2.0",
     "Website": "https://scyrox.com"
   },
   "X-Plasma-API-Minimum-Version": "6.0"

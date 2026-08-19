@@ -11,6 +11,7 @@ connections.
 - Uses a green fill and lightning indicator while the mouse is charging.
 - Uses the voltage curve from Scyrox S-Center for a finer-grained estimate.
 - Keeps one smoothed display value across wired and wireless mode changes.
+- Keeps showing the last successful level while the wireless mouse is asleep.
 - Requires no daemon and no third-party Python packages.
 
 The display value moves by at most one percentage point every ten seconds. The

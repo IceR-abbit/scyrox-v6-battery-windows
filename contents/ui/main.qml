@@ -12,6 +12,7 @@ PlasmoidItem {
 
     property bool connected: false
     property bool charging: false
+    property bool cached: false
     property int level: 0
     property int rawLevel: 0
     property int targetLevel: 0
@@ -32,19 +33,27 @@ PlasmoidItem {
     Layout.preferredWidth: implicitWidth
 
     toolTipMainText: connected ? "Scyrox V6 · " + level + "%" : "Scyrox V6"
-    toolTipSubText: connected
-        ? (connectionMode === "wired" ? "有线连接" : "无线连接")
+    toolTipSubText: {
+        if (!connected) {
+            return errorMessage
+        }
+        const mode = connectionMode === "wired" ? "有线连接" : "无线连接"
+        if (cached) {
+            return mode + "\n鼠标休眠，显示缓存电量"
+        }
+        return mode
             + "\n电压：" + (voltageMv / 1000).toFixed(3) + " V"
             + "\n设备原始值：" + rawLevel + "%"
             + "\n电压估算值：" + targetLevel + "%"
             + (charging ? "\n正在充电" : "")
-        : errorMessage
+    }
 
     function applyResult(output) {
         try {
             const result = JSON.parse(output.trim())
             connected = result.connected === true
             charging = connected && result.charging === true
+            cached = connected && result.cached === true
             level = connected ? result.level : 0
             rawLevel = connected ? result.raw_level : 0
             targetLevel = connected ? result.target_level : 0
@@ -54,6 +63,7 @@ PlasmoidItem {
         } catch (error) {
             connected = false
             charging = false
+            cached = false
             errorMessage = "读取结果无效"
         }
     }
