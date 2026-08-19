@@ -7,7 +7,8 @@ connections.
 ## Features
 
 - Automatically detects wired (`3554:f5f6`) and wireless (`3554:f5f7`) modes.
-- Shows the battery percentage and charging state in the Plasma panel.
+- Shows the percentage inside an iPhone-style horizontal battery capsule.
+- Uses a green fill and lightning indicator while the mouse is charging.
 - Uses the voltage curve from Scyrox S-Center for a finer-grained estimate.
 - Keeps one smoothed display value across wired and wireless mode changes.
 - Requires no daemon and no third-party Python packages.

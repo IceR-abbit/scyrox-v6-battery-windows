@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Layouts
 
 import org.kde.kirigami as Kirigami
-import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.plasma5support as Plasma5Support
 import org.kde.plasma.plasmoid
@@ -14,6 +13,8 @@ PlasmoidItem {
     property bool connected: false
     property bool charging: false
     property int level: 0
+    property int rawLevel: 0
+    property int targetLevel: 0
     property int voltageMv: 0
     property string connectionMode: ""
     property string errorMessage: "正在读取…"
@@ -34,6 +35,8 @@ PlasmoidItem {
     toolTipSubText: connected
         ? (connectionMode === "wired" ? "有线连接" : "无线连接")
             + "\n电压：" + (voltageMv / 1000).toFixed(3) + " V"
+            + "\n设备原始值：" + rawLevel + "%"
+            + "\n电压估算值：" + targetLevel + "%"
             + (charging ? "\n正在充电" : "")
         : errorMessage
 
@@ -43,6 +46,8 @@ PlasmoidItem {
             connected = result.connected === true
             charging = connected && result.charging === true
             level = connected ? result.level : 0
+            rawLevel = connected ? result.raw_level : 0
+            targetLevel = connected ? result.target_level : 0
             voltageMv = connected ? result.voltage_mv : 0
             connectionMode = result.mode ?? ""
             errorMessage = result.error ?? "鼠标未连接"
@@ -63,26 +68,22 @@ PlasmoidItem {
         anchors.centerIn: parent
         spacing: Kirigami.Units.smallSpacing
 
-        Kirigami.Icon {
-            source: "input-mouse-battery"
-            implicitWidth: Kirigami.Units.iconSizes.small
-            implicitHeight: Kirigami.Units.iconSizes.small
-            opacity: root.connected ? 1 : 0.55
-        }
-
-        PlasmaComponents3.Label {
-            text: root.connected ? root.level + "%" : "--"
-            color: root.connected && root.level <= 15
-                ? Kirigami.Theme.negativeTextColor
-                : Kirigami.Theme.textColor
-            font.weight: Font.DemiBold
-        }
-
-        PlasmaComponents3.Label {
+        Text {
             visible: root.charging
-            text: "⚡"
+            text: "⚡︎"
             color: Kirigami.Theme.positiveTextColor
+            font.pixelSize: batteryCapsule.implicitHeight * 0.62
             font.weight: Font.Bold
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        BatteryCapsule {
+            id: batteryCapsule
+
+            connected: root.connected
+            charging: root.charging
+            level: root.level
         }
     }
 
