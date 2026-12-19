@@ -14,10 +14,14 @@ sys.path.insert(0, str(WINDOWS_DIRECTORY))
 
 import scyrox_battery  # noqa: E402
 from battery_ui import (  # noqa: E402
+    CAPSULE_MODE_FLOATING,
+    CAPSULE_MODE_HIDDEN,
+    CAPSULE_MODE_TASKBAR,
     BatterySnapshot,
     TRAY_TOOLTIP_MAX_LENGTH,
     WindowSettings,
     capsule_palette,
+    compute_taskbar_dock_position,
     format_menu_summary,
     format_tray_tooltip,
     load_window_settings,
@@ -184,17 +188,40 @@ class WindowsUiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "windows_settings.json"
             original = WindowSettings(
-                show_floating=True,
+                capsule_mode=CAPSULE_MODE_TASKBAR,
                 always_on_top=False,
                 floating_x=320,
                 floating_y=480,
+                taskbar_offset_x=-24,
             )
             save_window_settings(original, path)
             loaded = load_window_settings(path)
             self.assertEqual(loaded, original)
+            self.assertTrue(loaded.dock_to_taskbar)
+            self.assertFalse(loaded.show_floating)
+
+            # Backward-compatible load of legacy show_floating JSON
+            path.write_text('{"show_floating":true,"always_on_top":true}', encoding="utf-8")
+            legacy = load_window_settings(path)
+            self.assertEqual(legacy.capsule_mode, CAPSULE_MODE_FLOATING)
+            self.assertTrue(legacy.show_floating)
 
             path.write_text("{corrupt", encoding="utf-8")
             self.assertEqual(load_window_settings(path), WindowSettings())
+            self.assertEqual(load_window_settings(path).capsule_mode, CAPSULE_MODE_HIDDEN)
+
+    def test_compute_taskbar_dock_position(self) -> None:
+        tb_rect = (0, 1032, 1920, 1080)  # 48px tall Windows 11 taskbar
+        notify_rect = (1680, 1032, 1920, 1080)
+        x, y = compute_taskbar_dock_position(tb_rect, notify_rect, 100, 36, offset_x=-8)
+        self.assertEqual(x, 1572)
+        self.assertEqual(y, 1038)
+
+        # Clamps safely inside taskbar when offset pushes far left
+        clamped_x, _ = compute_taskbar_dock_position(
+            tb_rect, notify_rect, 100, 36, offset_x=-5000
+        )
+        self.assertEqual(clamped_x, 4)
 
 
 class WindowsAutostartTests(unittest.TestCase):
@@ -270,6 +297,20 @@ class WindowsRendererTests(unittest.TestCase):
                     self.assertGreater(width, 40)
                     self.assertGreater(height, 20)
                     renderer.destroy_bitmap(hbitmap)
+
+                    for hovered in (False, True):
+                        tb_bitmap, tb_w, tb_h = renderer.render_floating_capsule(
+                            snapshot,
+                            scale=1.25,
+                            light_theme=light_theme,
+                            taskbar_style=True,
+                            hovered=hovered,
+                            max_height=44,
+                        )
+                        self.assertNotEqual(tb_bitmap, 0)
+                        self.assertGreater(tb_w, 40)
+                        self.assertLessEqual(tb_h, 46)
+                        renderer.destroy_bitmap(tb_bitmap)
         finally:
             renderer.close()
 

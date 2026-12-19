@@ -8,6 +8,7 @@
 #>
 [CmdletBinding()]
 param(
+    [switch]$Taskbar,
     [switch]$Floating,
     [switch]$NoDesktop,
     [switch]$Launch,
@@ -94,7 +95,9 @@ if ($Uninstall) {
 
 $pythonwPath = Resolve-PythonwPath
 $arguments = "`"$trayScript`""
-if ($Floating) {
+if ($Taskbar) {
+    $arguments += ' --taskbar'
+} elseif ($Floating) {
     $arguments += ' --floating'
 }
 

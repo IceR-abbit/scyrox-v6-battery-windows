@@ -13,7 +13,7 @@ supports both wired and 8K dongle connections.
 - Keeps one smoothed display value across wired and wireless mode changes.
 - Keeps showing the last successful level while the wireless mouse is asleep.
 - Requires no daemon and no third-party Python packages on either Linux or Windows.
-- On Windows: native DPI-aware system tray icon, optional draggable floating battery capsule, Light/Dark taskbar & app theme support, and optional launch at startup.
+- On Windows: native DPI-aware system tray icon, **taskbar-docked wide battery block** (auto-hides in fullscreen games/videos), optional draggable floating capsule, Light/Dark theme support, and optional launch at startup.
 
 The display value moves by at most one percentage point every ten seconds. State older
 than 30 minutes is discarded. State files are stored under:
@@ -47,7 +47,10 @@ Useful options:
 # Create shortcuts and launch the tray app immediately:
 .\windows\install_shortcuts.ps1 -Launch
 
-# Launch with the desktop floating capsule visible by default:
+# Dock the wide battery capsule directly onto the Windows taskbar by default:
+.\windows\install_shortcuts.ps1 -Taskbar -Launch
+
+# Launch with the free-floating desktop capsule visible by default:
 .\windows\install_shortcuts.ps1 -Floating -Launch
 
 # Create only the Start Menu shortcut (skip Desktop):
@@ -72,7 +75,10 @@ the Start Menu search or the Desktop shortcut without a terminal window.
 # Background launch in the system tray (no console window):
 pythonw .\windows\scyrox_tray.py
 
-# Background launch with the floating battery capsule enabled:
+# Background launch with the wide battery block docked on the Windows taskbar:
+pythonw .\windows\scyrox_tray.py --taskbar
+
+# Background launch with the free-floating desktop battery capsule enabled:
 pythonw .\windows\scyrox_tray.py --floating
 
 # Custom polling interval (in seconds, default 10):
@@ -82,15 +88,16 @@ pythonw .\windows\scyrox_tray.py --interval 15
 You can also detach cleanly from PowerShell with `Start-Process`:
 
 ```powershell
-Start-Process pythonw -ArgumentList 'windows\scyrox_tray.py'
+Start-Process pythonw -ArgumentList 'windows\scyrox_tray.py --taskbar'
 ```
 
 ### Controls
 
 - **Tray icon left-click**: refresh battery immediately
-- **Tray icon double-click**: show / hide the desktop floating battery capsule
-- **Tray icon or floating capsule right-click**: view detailed telemetry (connection mode, voltage, raw & estimated level, charging status), refresh, toggle floating capsule, toggle always-on-top, toggle start with Windows, or exit
-- **Floating capsule**: drag to move (position is remembered across restarts); click to refresh
+- **Tray icon double-click**: toggle the taskbar-docked battery block (or hide active capsule)
+- **Tray icon or capsule right-click**: view detailed telemetry (connection mode, voltage, raw & estimated level, charging status), refresh, toggle **嵌入任务栏显示** (taskbar-docked wide block), toggle **显示桌面悬浮胶囊** (free-floating desktop pill), toggle always-on-top, toggle start with Windows, or exit
+- **Taskbar-docked capsule**: sits natively beside the system tray with a Windows 11 hover highlight, automatically hides during fullscreen apps/games or when the taskbar auto-hides, supports **horizontal dragging along the taskbar** to fine-tune position, and clicks to refresh
+- **Floating capsule**: drag anywhere on screen (position is remembered across restarts); click to refresh
 
 ### Start with Windows
 

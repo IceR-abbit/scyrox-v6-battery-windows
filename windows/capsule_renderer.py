@@ -673,14 +673,27 @@ class GdiplusRenderer:
         *,
         scale: float = 1.0,
         light_theme: bool = False,
+        taskbar_style: bool = False,
+        hovered: bool = False,
+        max_height: int | None = None,
     ) -> tuple[int, int, int]:
-        """Render a translucent floating capsule pill into a premultiplied DIB HBITMAP."""
+        """Render the floating or taskbar-docked capsule into a premultiplied DIB HBITMAP."""
         scale = max(0.75, min(3.0, float(scale)))
         palette = capsule_palette(snapshot, light_theme=light_theme)
 
-        pad_x = 11.0 * scale
-        pad_y = 7.0 * scale
-        body_h = 22.0 * scale
+        if taskbar_style:
+            pad_x = 9.0 * scale
+            pad_y = 6.0 * scale
+            body_h = 23.0 * scale
+            if max_height is not None and max_height > 16:
+                available_h = max(14.0, float(max_height) - pad_y * 2.0)
+                if body_h > available_h:
+                    body_h = available_h
+        else:
+            pad_x = 11.0 * scale
+            pad_y = 7.0 * scale
+            body_h = 22.0 * scale
+
         body_w = body_h * 2.25
         cap_w = max(2.0, 2.5 * scale)
         cap_gap = max(1.5, 2.0 * scale)
@@ -731,26 +744,62 @@ class GdiplusRenderer:
             gp.GdipSetTextRenderingHint(graphics, TEXT_RENDERING_ANTIALIAS)
 
             pill_inset = max(1.0, 1.0 * scale)
-            pill_radius = (height - pill_inset * 2.0) / 2.0
-            self._fill_rounded_rect(
-                graphics,
-                pill_inset,
-                pill_inset,
-                width - pill_inset * 2.0,
-                height - pill_inset * 2.0,
-                pill_radius,
-                palette["pill_bg"],
-            )
-            self._stroke_rounded_rect(
-                graphics,
-                pill_inset,
-                pill_inset,
-                width - pill_inset * 2.0,
-                height - pill_inset * 2.0,
-                pill_radius,
-                palette["pill_border"],
-                max(1.0, 1.0 * scale),
-            )
+            if taskbar_style:
+                # Windows 11 taskbar button corner radius; alpha=1 ensures reliable mouse hit-testing.
+                btn_radius = min(6.0 * scale, (height - pill_inset * 2.0) / 2.0)
+                if hovered:
+                    hover_bg = 0x14000000 if light_theme else 0x1AFFFFFF
+                    hover_border = 0x1C000000 if light_theme else 0x26FFFFFF
+                    self._fill_rounded_rect(
+                        graphics,
+                        pill_inset,
+                        pill_inset,
+                        width - pill_inset * 2.0,
+                        height - pill_inset * 2.0,
+                        btn_radius,
+                        hover_bg,
+                    )
+                    self._stroke_rounded_rect(
+                        graphics,
+                        pill_inset,
+                        pill_inset,
+                        width - pill_inset * 2.0,
+                        height - pill_inset * 2.0,
+                        btn_radius,
+                        hover_border,
+                        max(1.0, 1.0 * scale),
+                    )
+                else:
+                    self._fill_rounded_rect(
+                        graphics,
+                        pill_inset,
+                        pill_inset,
+                        width - pill_inset * 2.0,
+                        height - pill_inset * 2.0,
+                        btn_radius,
+                        0x01000000,
+                    )
+            else:
+                pill_radius = (height - pill_inset * 2.0) / 2.0
+                self._fill_rounded_rect(
+                    graphics,
+                    pill_inset,
+                    pill_inset,
+                    width - pill_inset * 2.0,
+                    height - pill_inset * 2.0,
+                    pill_radius,
+                    palette["pill_bg"],
+                )
+                self._stroke_rounded_rect(
+                    graphics,
+                    pill_inset,
+                    pill_inset,
+                    width - pill_inset * 2.0,
+                    height - pill_inset * 2.0,
+                    pill_radius,
+                    palette["pill_border"],
+                    max(1.0, 1.0 * scale),
+                )
 
             cursor_x = pad_x
             if snapshot.charging:
@@ -766,8 +815,8 @@ class GdiplusRenderer:
                 )
                 cursor_x += bolt_w + bolt_gap
 
-            stroke_w = max(1.2, 1.35 * scale)
-            inner_pad = max(2.2, 2.5 * scale)
+            stroke_w = max(1.3, 1.45 * scale)
+            inner_pad = max(2.2, 2.4 * scale)
             self._draw_capsule(
                 graphics,
                 snapshot,

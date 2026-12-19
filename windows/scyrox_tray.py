@@ -21,8 +21,12 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import scyrox_battery  # noqa: E402
 from battery_ui import (  # noqa: E402
+    CAPSULE_MODE_FLOATING,
+    CAPSULE_MODE_HIDDEN,
+    CAPSULE_MODE_TASKBAR,
     BatterySnapshot,
     WindowSettings,
+    compute_taskbar_dock_position,
     format_menu_summary,
     format_tray_tooltip,
     load_window_settings,
@@ -48,11 +52,18 @@ WM_RBUTTONUP = 0x0205
 WM_CAPTURECHANGED = 0x0215
 WM_POWERBROADCAST = 0x0218
 WM_DEVICECHANGE = 0x0219
+WM_MOUSELEAVE = 0x02A3
 WM_CONTEXTMENU = 0x007B
 WM_DPICHANGED = 0x02E0
 WM_APP = 0x8000
 WM_APP_TRAY = WM_APP + 1
 WM_APP_BATTERY_UPDATED = WM_APP + 2
+
+TME_LEAVE = 0x00000002
+MONITOR_DEFAULTTONEAREST = 2
+QUNS_BUSY = 2
+QUNS_RUNNING_D3D_FULL_SCREEN = 3
+QUNS_PRESENTATION_MODE = 4
 
 PBT_APMRESUMESUSPEND = 0x0007
 PBT_APMRESUMEAUTOMATIC = 0x0012
@@ -113,8 +124,10 @@ TTM_SETMAXTIPWIDTH = 0x0400 + 24
 # Timers & menu command IDs
 TIMER_ID_POLL = 1
 TIMER_ID_DEBOUNCE = 2
+TIMER_ID_TASKBAR_SYNC = 3
 
 CMD_REFRESH = 1001
+CMD_TOGGLE_TASKBAR = 1005
 CMD_TOGGLE_FLOATING = 1002
 CMD_TOGGLE_TOPMOST = 1003
 CMD_TOGGLE_AUTOSTART = 1004
@@ -230,6 +243,24 @@ class _TOOLINFOW(ctypes.Structure):
     ]
 
 
+class _TRACKMOUSEEVENT(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("hwndTrack", wintypes.HWND),
+        ("dwHoverTime", wintypes.DWORD),
+    ]
+
+
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", _RECT),
+        ("rcWork", _RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
 def _enable_dpi_awareness() -> None:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     try:
@@ -287,12 +318,12 @@ class ScyroxTrayApp:
         self,
         *,
         poll_interval_seconds: float = 10.0,
-        floating_override: bool | None = None,
+        capsule_mode_override: str | None = None,
     ) -> None:
         self._poll_interval_ms = max(2000, int(poll_interval_seconds * 1000))
         self._settings: WindowSettings = load_window_settings()
-        if floating_override is not None:
-            self._settings.show_floating = floating_override
+        if capsule_mode_override is not None:
+            self._settings.capsule_mode = capsule_mode_override
 
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
@@ -315,12 +346,17 @@ class ScyroxTrayApp:
             "TaskbarCreated"
         )
 
-        # Floating drag state
+        # Floating / taskbar capsule interaction state
         self._dragging = False
         self._drag_moved = False
         self._drag_start_cursor = (0, 0)
         self._drag_start_window = (0, 0)
         self._floating_size = (0, 0)
+        self._floating_hovered = False
+        self._menu_open = False
+        self._taskbar_sync_active = False
+        self._last_taskbar_pos: tuple[int, int] | None = None
+        self._last_taskbar_height: int = 0
 
         # Keep WNDPROC references alive for the process lifetime
         self._tray_wndproc = WNDPROC(self._handle_tray_message)
@@ -387,6 +423,29 @@ class ScyroxTrayApp:
 
         u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(_RECT)]
         u.GetWindowRect.restype = wintypes.BOOL
+
+        u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+        u.FindWindowW.restype = wintypes.HWND
+
+        u.FindWindowExW.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            wintypes.LPCWSTR,
+            wintypes.LPCWSTR,
+        ]
+        u.FindWindowExW.restype = wintypes.HWND
+
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+
+        u.TrackMouseEvent.argtypes = [ctypes.POINTER(_TRACKMOUSEEVENT)]
+        u.TrackMouseEvent.restype = wintypes.BOOL
+
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.MonitorFromWindow.restype = wintypes.HMONITOR
+
+        u.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+        u.GetMonitorInfoW.restype = wintypes.BOOL
 
         u.GetCursorPos.argtypes = [ctypes.POINTER(_POINT)]
         u.GetCursorPos.restype = wintypes.BOOL
@@ -525,6 +584,12 @@ class ScyroxTrayApp:
             ctypes.POINTER(_NOTIFYICONDATAW),
         ]
         s.Shell_NotifyIconW.restype = wintypes.BOOL
+
+        try:
+            s.SHQueryUserNotificationState.argtypes = [ctypes.POINTER(ctypes.c_int)]
+            s.SHQueryUserNotificationState.restype = ctypes.c_long
+        except AttributeError:
+            pass
 
     def _window_scale(self, hwnd: int) -> float:
         try:
@@ -720,10 +785,147 @@ class ScyroxTrayApp:
         clamped_y = max(vy, min(y, vy + vh - height))
         return clamped_x, clamped_y
 
+    def _is_fullscreen_active(self) -> bool:
+        try:
+            state = ctypes.c_int(0)
+            if self._shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0:
+                return state.value in (
+                    QUNS_BUSY,
+                    QUNS_RUNNING_D3D_FULL_SCREEN,
+                    QUNS_PRESENTATION_MODE,
+                )
+        except AttributeError:
+            pass
+        return False
+
+    def _get_taskbar_geometry(
+        self,
+    ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
+        if self._is_fullscreen_active():
+            return None
+
+        tray_wnd = int(self._user32.FindWindowW("Shell_TrayWnd", None) or 0)
+        if not tray_wnd or not self._user32.IsWindowVisible(tray_wnd):
+            return None
+
+        tb_rect = _RECT()
+        if not self._user32.GetWindowRect(tray_wnd, ctypes.byref(tb_rect)):
+            return None
+        tb_tuple = (
+            int(tb_rect.left),
+            int(tb_rect.top),
+            int(tb_rect.right),
+            int(tb_rect.bottom),
+        )
+        if tb_tuple[2] <= tb_tuple[0] or tb_tuple[3] <= tb_tuple[1]:
+            return None
+
+        # Detect auto-hidden taskbar tucked off the edge of its monitor
+        monitor = self._user32.MonitorFromWindow(tray_wnd, MONITOR_DEFAULTTONEAREST)
+        if monitor:
+            mon_info = _MONITORINFO()
+            mon_info.cbSize = ctypes.sizeof(_MONITORINFO)
+            if self._user32.GetMonitorInfoW(monitor, ctypes.byref(mon_info)):
+                m = mon_info.rcMonitor
+                if (
+                    tb_tuple[1] >= int(m.bottom) - 4
+                    or tb_tuple[3] <= int(m.top) + 4
+                    or tb_tuple[0] >= int(m.right) - 4
+                    or tb_tuple[2] <= int(m.left) + 4
+                ):
+                    return None
+
+        notify_tuple: tuple[int, int, int, int] | None = None
+        notify_wnd = int(
+            self._user32.FindWindowExW(tray_wnd, None, "TrayNotifyWnd", None) or 0
+        )
+        if notify_wnd:
+            nr = _RECT()
+            if self._user32.GetWindowRect(notify_wnd, ctypes.byref(nr)):
+                if int(nr.right) > int(nr.left) and int(nr.bottom) > int(nr.top):
+                    notify_tuple = (
+                        int(nr.left),
+                        int(nr.top),
+                        int(nr.right),
+                        int(nr.bottom),
+                    )
+
+        return tb_tuple, notify_tuple
+
+    def _sync_taskbar_timer(self) -> None:
+        if not self._tray_hwnd:
+            return
+        should_run = self._settings.dock_to_taskbar
+        if should_run and not self._taskbar_sync_active:
+            self._user32.SetTimer(self._tray_hwnd, TIMER_ID_TASKBAR_SYNC, 500, None)
+            self._taskbar_sync_active = True
+        elif not should_run and self._taskbar_sync_active:
+            self._user32.KillTimer(self._tray_hwnd, TIMER_ID_TASKBAR_SYNC)
+            self._taskbar_sync_active = False
+
+    def _sync_taskbar_dock_state(self) -> None:
+        if (
+            not self._floating_hwnd
+            or not self._settings.dock_to_taskbar
+            or self._dragging
+            or self._menu_open
+        ):
+            return
+
+        geometry = self._get_taskbar_geometry()
+        if geometry is None:
+            if self._user32.IsWindowVisible(self._floating_hwnd):
+                self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
+            return
+
+        tb_rect, notify_rect = geometry
+        tb_height = tb_rect[3] - tb_rect[1]
+        width, height = self._floating_size
+        if width <= 0 or height <= 0 or tb_height != self._last_taskbar_height:
+            self._update_floating_capsule()
+            return
+
+        pos_x, pos_y = compute_taskbar_dock_position(
+            tb_rect,
+            notify_rect,
+            width,
+            height,
+            self._settings.taskbar_offset_x,
+        )
+        was_visible = bool(self._user32.IsWindowVisible(self._floating_hwnd))
+        if not was_visible or self._last_taskbar_pos != (pos_x, pos_y):
+            self._last_taskbar_pos = (pos_x, pos_y)
+            self._user32.SetWindowPos(
+                self._floating_hwnd,
+                ctypes.c_void_p(HWND_TOPMOST),
+                pos_x,
+                pos_y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+            if not was_visible:
+                self._user32.ShowWindow(self._floating_hwnd, SW_SHOWNOACTIVATE)
+        else:
+            # Keep docked capsule above the Windows 11 XAML taskbar after taskbar clicks.
+            self._user32.SetWindowPos(
+                self._floating_hwnd,
+                ctypes.c_void_p(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+
     def _update_floating_capsule(self) -> None:
         if not self._floating_hwnd:
             return
-        if not self._settings.show_floating:
+        self._sync_taskbar_timer()
+
+        mode = self._settings.capsule_mode
+        if mode == CAPSULE_MODE_HIDDEN:
+            self._floating_hovered = False
             self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
             return
 
@@ -731,22 +933,49 @@ class ScyroxTrayApp:
             snapshot = self._snapshot
 
         scale = self._window_scale(self._floating_hwnd)
-        light_apps = _read_windows_light_theme("AppsUseLightTheme")
-        hbitmap, width, height = self._renderer.render_floating_capsule(
-            snapshot,
-            scale=scale,
-            light_theme=light_apps,
-        )
-        self._floating_size = (width, height)
-
-        pos_x, pos_y = self._clamp_floating_position(
-            self._settings.floating_x,
-            self._settings.floating_y,
-            width,
-            height,
-        )
-        self._settings.floating_x = pos_x
-        self._settings.floating_y = pos_y
+        if mode == CAPSULE_MODE_TASKBAR:
+            geometry = self._get_taskbar_geometry()
+            if geometry is None:
+                self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
+                return
+            tb_rect, notify_rect = geometry
+            tb_height = tb_rect[3] - tb_rect[1]
+            self._last_taskbar_height = tb_height
+            light_taskbar = _read_windows_light_theme("SystemUsesLightTheme")
+            hbitmap, width, height = self._renderer.render_floating_capsule(
+                snapshot,
+                scale=scale,
+                light_theme=light_taskbar,
+                taskbar_style=True,
+                hovered=self._floating_hovered,
+                max_height=max(20, tb_height - 4),
+            )
+            self._floating_size = (width, height)
+            pos_x, pos_y = compute_taskbar_dock_position(
+                tb_rect,
+                notify_rect,
+                width,
+                height,
+                self._settings.taskbar_offset_x,
+            )
+            self._last_taskbar_pos = (pos_x, pos_y)
+        else:
+            light_apps = _read_windows_light_theme("AppsUseLightTheme")
+            hbitmap, width, height = self._renderer.render_floating_capsule(
+                snapshot,
+                scale=scale,
+                light_theme=light_apps,
+                taskbar_style=False,
+            )
+            self._floating_size = (width, height)
+            pos_x, pos_y = self._clamp_floating_position(
+                self._settings.floating_x,
+                self._settings.floating_y,
+                width,
+                height,
+            )
+            self._settings.floating_x = pos_x
+            self._settings.floating_y = pos_y
 
         screen_dc = self._user32.GetDC(None)
         mem_dc = self._gdi32.CreateCompatibleDC(screen_dc)
@@ -780,9 +1009,12 @@ class ScyroxTrayApp:
     def _apply_floating_topmost(self) -> None:
         if not self._floating_hwnd:
             return
+        should_topmost = (
+            True if self._settings.dock_to_taskbar else self._settings.always_on_top
+        )
         insert_after = (
             ctypes.c_void_p(HWND_TOPMOST)
-            if self._settings.always_on_top
+            if should_topmost
             else ctypes.c_void_p(HWND_NOTOPMOST)
         )
         self._user32.SetWindowPos(
@@ -827,11 +1059,22 @@ class ScyroxTrayApp:
         menu = self._user32.CreatePopupMenu()
         if not menu:
             return
+        self._menu_open = True
         try:
             for line in format_menu_summary(snapshot):
                 self._user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, line)
             self._user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
             self._user32.AppendMenuW(menu, MF_STRING, CMD_REFRESH, "立即刷新")
+
+            taskbar_flags = MF_STRING | (
+                MF_CHECKED if self._settings.dock_to_taskbar else 0
+            )
+            self._user32.AppendMenuW(
+                menu,
+                taskbar_flags,
+                CMD_TOGGLE_TASKBAR,
+                "嵌入任务栏显示",
+            )
 
             floating_flags = MF_STRING | (
                 MF_CHECKED if self._settings.show_floating else 0
@@ -846,6 +1089,8 @@ class ScyroxTrayApp:
             topmost_flags = MF_STRING | (
                 MF_CHECKED if self._settings.always_on_top else 0
             )
+            if not self._settings.show_floating:
+                topmost_flags |= MF_GRAYED
             self._user32.AppendMenuW(
                 menu,
                 topmost_flags,
@@ -884,11 +1129,16 @@ class ScyroxTrayApp:
             if selected:
                 self._handle_command(selected)
         finally:
+            self._menu_open = False
             self._user32.DestroyMenu(menu)
 
     def _handle_command(self, command_id: int) -> None:
         if command_id == CMD_REFRESH:
             self._trigger_refresh()
+        elif command_id == CMD_TOGGLE_TASKBAR:
+            self._settings.dock_to_taskbar = not self._settings.dock_to_taskbar
+            save_window_settings(self._settings)
+            self._update_floating_capsule()
         elif command_id == CMD_TOGGLE_FLOATING:
             self._settings.show_floating = not self._settings.show_floating
             save_window_settings(self._settings)
@@ -907,6 +1157,8 @@ class ScyroxTrayApp:
         if self._tray_hwnd:
             self._user32.KillTimer(self._tray_hwnd, TIMER_ID_POLL)
             self._user32.KillTimer(self._tray_hwnd, TIMER_ID_DEBOUNCE)
+            self._user32.KillTimer(self._tray_hwnd, TIMER_ID_TASKBAR_SYNC)
+            self._taskbar_sync_active = False
         self._remove_tray_icon()
         if self._floating_hwnd:
             self._user32.DestroyWindow(self._floating_hwnd)
@@ -925,13 +1177,19 @@ class ScyroxTrayApp:
     ) -> int:
         if msg == self._taskbar_created_msg:
             self._update_tray_icon(force_add=True)
+            self._update_floating_capsule()
             return 0
         if msg == WM_APP_TRAY:
             event = lparam & 0xFFFF
             if event == WM_LBUTTONUP:
                 self._trigger_refresh()
             elif event == WM_LBUTTONDBLCLK:
-                self._handle_command(CMD_TOGGLE_FLOATING)
+                if self._settings.capsule_mode == CAPSULE_MODE_HIDDEN:
+                    self._handle_command(CMD_TOGGLE_TASKBAR)
+                else:
+                    self._settings.capsule_mode = CAPSULE_MODE_HIDDEN
+                    save_window_settings(self._settings)
+                    self._update_floating_capsule()
             elif event in (WM_RBUTTONUP, WM_CONTEXTMENU):
                 self._show_context_menu(hwnd)
             return 0
@@ -945,6 +1203,8 @@ class ScyroxTrayApp:
             elif wparam == TIMER_ID_DEBOUNCE:
                 self._user32.KillTimer(hwnd, TIMER_ID_DEBOUNCE)
                 self._trigger_refresh()
+            elif wparam == TIMER_ID_TASKBAR_SYNC:
+                self._sync_taskbar_dock_state()
             return 0
         if msg == WM_SETTINGCHANGE:
             self._update_tray_icon()
@@ -991,27 +1251,77 @@ class ScyroxTrayApp:
             self._drag_start_window = (int(rect.left), int(rect.top))
             self._user32.SetCapture(hwnd)
             return 0
-        if msg == WM_MOUSEMOVE and self._dragging:
-            cursor = _POINT()
-            self._user32.GetCursorPos(ctypes.byref(cursor))
-            dx = int(cursor.x) - self._drag_start_cursor[0]
-            dy = int(cursor.y) - self._drag_start_cursor[1]
-            if abs(dx) > 4 or abs(dy) > 4:
-                self._drag_moved = True
-            if self._drag_moved:
-                new_x = self._drag_start_window[0] + dx
-                new_y = self._drag_start_window[1] + dy
-                self._settings.floating_x = new_x
-                self._settings.floating_y = new_y
-                self._user32.SetWindowPos(
+        if msg == WM_MOUSEMOVE:
+            if self._settings.dock_to_taskbar and not self._floating_hovered:
+                self._floating_hovered = True
+                tme = _TRACKMOUSEEVENT(
+                    ctypes.sizeof(_TRACKMOUSEEVENT),
+                    TME_LEAVE,
                     hwnd,
-                    None,
-                    new_x,
-                    new_y,
                     0,
-                    0,
-                    SWP_NOSIZE | SWP_NOACTIVATE,
                 )
+                self._user32.TrackMouseEvent(ctypes.byref(tme))
+                self._update_floating_capsule()
+
+            if self._dragging:
+                cursor = _POINT()
+                self._user32.GetCursorPos(ctypes.byref(cursor))
+                dx = int(cursor.x) - self._drag_start_cursor[0]
+                dy = int(cursor.y) - self._drag_start_cursor[1]
+                if abs(dx) > 4 or (not self._settings.dock_to_taskbar and abs(dy) > 4):
+                    self._drag_moved = True
+                if self._drag_moved:
+                    if self._settings.dock_to_taskbar:
+                        geometry = self._get_taskbar_geometry()
+                        if geometry is not None:
+                            tb_rect, notify_rect = geometry
+                            width = self._floating_size[0]
+                            new_x = max(
+                                tb_rect[0] + 4,
+                                min(
+                                    self._drag_start_window[0] + dx,
+                                    max(tb_rect[0], tb_rect[2] - width),
+                                ),
+                            )
+                            new_y = self._drag_start_window[1]
+                            anchor_edge = (
+                                notify_rect[0]
+                                if notify_rect is not None and notify_rect[0] > tb_rect[0]
+                                else tb_rect[2]
+                            )
+                            self._settings.taskbar_offset_x = new_x - (
+                                anchor_edge - width
+                            )
+                            self._last_taskbar_pos = (new_x, new_y)
+                            self._user32.SetWindowPos(
+                                hwnd,
+                                ctypes.c_void_p(HWND_TOPMOST),
+                                new_x,
+                                new_y,
+                                0,
+                                0,
+                                SWP_NOSIZE | SWP_NOACTIVATE,
+                            )
+                    else:
+                        new_x = self._drag_start_window[0] + dx
+                        new_y = self._drag_start_window[1] + dy
+                        self._settings.floating_x = new_x
+                        self._settings.floating_y = new_y
+                        self._user32.SetWindowPos(
+                            hwnd,
+                            None,
+                            new_x,
+                            new_y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOACTIVATE,
+                        )
+            return 0
+        if msg == WM_MOUSELEAVE:
+            if self._floating_hovered:
+                self._floating_hovered = False
+                if self._settings.dock_to_taskbar:
+                    self._update_floating_capsule()
             return 0
         if msg == WM_LBUTTONUP and self._dragging:
             self._dragging = False
@@ -1087,6 +1397,18 @@ def run_smoke_test() -> int:
                 )
                 assert hbitmap != 0 and width > 0 and height > 0
                 renderer.destroy_bitmap(hbitmap)
+
+                for hovered in (False, True):
+                    tb_bitmap, tb_w, tb_h = renderer.render_floating_capsule(
+                        snapshot,
+                        scale=1.25,
+                        light_theme=light_theme,
+                        taskbar_style=True,
+                        hovered=hovered,
+                        max_height=44,
+                    )
+                    assert tb_bitmap != 0 and tb_w > 0 and tb_h > 0
+                    renderer.destroy_bitmap(tb_bitmap)
     finally:
         renderer.close()
     print("smoke-test ok")
@@ -1095,7 +1417,7 @@ def run_smoke_test() -> int:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Scyrox V6 Battery Windows system tray & floating capsule"
+        description="Scyrox V6 Battery Windows system tray & taskbar capsule"
     )
     parser.add_argument(
         "--interval",
@@ -1103,14 +1425,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=10.0,
         help="Polling interval in seconds (default: 10)",
     )
-    floating_group = parser.add_mutually_exclusive_group()
-    floating_group.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--taskbar",
+        action="store_true",
+        help="Dock the wide battery capsule directly onto the Windows taskbar",
+    )
+    mode_group.add_argument(
         "--floating",
         action="store_true",
-        help="Show the floating battery capsule on startup",
+        help="Show the free-floating desktop battery capsule on startup",
     )
-    floating_group.add_argument(
+    mode_group.add_argument(
         "--no-floating",
+        "--tray-only",
+        dest="tray_only",
         action="store_true",
         help="Start in tray-only mode",
     )
@@ -1132,15 +1461,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.smoke_test:
         return run_smoke_test()
 
-    floating_override: bool | None = None
-    if args.floating:
-        floating_override = True
-    elif args.no_floating:
-        floating_override = False
+    capsule_mode_override: str | None = None
+    if args.taskbar:
+        capsule_mode_override = CAPSULE_MODE_TASKBAR
+    elif args.floating:
+        capsule_mode_override = CAPSULE_MODE_FLOATING
+    elif args.tray_only:
+        capsule_mode_override = CAPSULE_MODE_HIDDEN
 
     app = ScyroxTrayApp(
         poll_interval_seconds=args.interval,
-        floating_override=floating_override,
+        capsule_mode_override=capsule_mode_override,
     )
     return app.run()
 

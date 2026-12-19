@@ -51,12 +51,67 @@ class BatterySnapshot:
         )
 
 
+CAPSULE_MODE_HIDDEN = "hidden"
+CAPSULE_MODE_FLOATING = "floating"
+CAPSULE_MODE_TASKBAR = "taskbar"
+VALID_CAPSULE_MODES = (
+    CAPSULE_MODE_HIDDEN,
+    CAPSULE_MODE_FLOATING,
+    CAPSULE_MODE_TASKBAR,
+)
+
+
 @dataclass
 class WindowSettings:
-    show_floating: bool = False
+    capsule_mode: str = CAPSULE_MODE_HIDDEN
     always_on_top: bool = True
     floating_x: int | None = None
     floating_y: int | None = None
+    taskbar_offset_x: int = -8
+
+    @property
+    def show_floating(self) -> bool:
+        return self.capsule_mode == CAPSULE_MODE_FLOATING
+
+    @show_floating.setter
+    def show_floating(self, value: bool) -> None:
+        if value:
+            self.capsule_mode = CAPSULE_MODE_FLOATING
+        elif self.capsule_mode == CAPSULE_MODE_FLOATING:
+            self.capsule_mode = CAPSULE_MODE_HIDDEN
+
+    @property
+    def dock_to_taskbar(self) -> bool:
+        return self.capsule_mode == CAPSULE_MODE_TASKBAR
+
+    @dock_to_taskbar.setter
+    def dock_to_taskbar(self, value: bool) -> None:
+        if value:
+            self.capsule_mode = CAPSULE_MODE_TASKBAR
+        elif self.capsule_mode == CAPSULE_MODE_TASKBAR:
+            self.capsule_mode = CAPSULE_MODE_HIDDEN
+
+
+def compute_taskbar_dock_position(
+    taskbar_rect: tuple[int, int, int, int],
+    notify_rect: tuple[int, int, int, int] | None,
+    widget_width: int,
+    widget_height: int,
+    offset_x: int = -8,
+) -> tuple[int, int]:
+    """Compute screen (x, y) to dock a horizontal widget onto the Windows taskbar."""
+    tb_left, tb_top, tb_right, tb_bottom = taskbar_rect
+    tb_height = max(1, tb_bottom - tb_top)
+    y = tb_top + (tb_height - widget_height) // 2
+
+    if notify_rect is not None and notify_rect[0] > tb_left:
+        anchor_x = notify_rect[0] - widget_width + offset_x
+    else:
+        anchor_x = tb_right - widget_width + offset_x
+
+    max_x = max(tb_left, tb_right - widget_width)
+    x = max(tb_left + 4, min(anchor_x, max_x))
+    return x, y
 
 
 def settings_file_path() -> Path:
@@ -83,11 +138,24 @@ def load_window_settings(path: Path | None = None) -> WindowSettings:
         data = json.loads(target.read_text(encoding="utf-8"))
         floating_x = data.get("floating_x")
         floating_y = data.get("floating_y")
+        taskbar_offset_x = data.get("taskbar_offset_x", -8)
+        raw_mode = data.get("capsule_mode")
+        if isinstance(raw_mode, str) and raw_mode in VALID_CAPSULE_MODES:
+            capsule_mode = raw_mode
+        elif bool(data.get("show_floating", False)):
+            capsule_mode = CAPSULE_MODE_FLOATING
+        else:
+            capsule_mode = CAPSULE_MODE_HIDDEN
         return WindowSettings(
-            show_floating=bool(data.get("show_floating", False)),
+            capsule_mode=capsule_mode,
             always_on_top=bool(data.get("always_on_top", True)),
             floating_x=int(floating_x) if isinstance(floating_x, (int, float)) else None,
             floating_y=int(floating_y) if isinstance(floating_y, (int, float)) else None,
+            taskbar_offset_x=(
+                int(taskbar_offset_x)
+                if isinstance(taskbar_offset_x, (int, float))
+                else -8
+            ),
         )
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return WindowSettings()
@@ -103,10 +171,12 @@ def save_window_settings(
     temp_path.write_text(
         json.dumps(
             {
+                "capsule_mode": settings.capsule_mode,
                 "show_floating": settings.show_floating,
                 "always_on_top": settings.always_on_top,
                 "floating_x": settings.floating_x,
                 "floating_y": settings.floating_y,
+                "taskbar_offset_x": settings.taskbar_offset_x,
             },
             separators=(",", ":"),
         ),
