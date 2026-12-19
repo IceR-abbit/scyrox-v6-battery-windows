@@ -29,19 +29,60 @@ than 30 minutes is discarded. State files are stored under:
 - Python 3.10 or newer (standard library only, no `pip install` required)
 - No extra driver or administrator privileges needed
 
-### Usage
+### Installation & Launch
 
-Double-click one of the included silent launchers (no console window):
+#### Option 1: Create native Windows shortcuts (recommended)
 
-- `windows\start_tray.vbs` — start in the system tray (uses your saved floating capsule preference)
-- `windows\start_floating.vbs` — start in the system tray with the desktop floating capsule visible
-
-Or launch directly from PowerShell / Terminal:
+Run the PowerShell script once to generate standard `.lnk` shortcuts in the
+**Start Menu** and on the **Desktop** pointing directly to `pythonw.exe` (no
+console window and no VBScript required):
 
 ```powershell
-pythonw windows\scyrox_tray.py
-# Or with the floating capsule enabled:
-pythonw windows\scyrox_tray.py --floating
+.\windows\install_shortcuts.ps1
+```
+
+Useful options:
+
+```powershell
+# Create shortcuts and launch the tray app immediately:
+.\windows\install_shortcuts.ps1 -Launch
+
+# Launch with the desktop floating capsule visible by default:
+.\windows\install_shortcuts.ps1 -Floating -Launch
+
+# Create only the Start Menu shortcut (skip Desktop):
+.\windows\install_shortcuts.ps1 -NoDesktop
+
+# Remove previously created shortcuts:
+.\windows\install_shortcuts.ps1 -Uninstall
+```
+
+> If PowerShell blocks script execution due to execution policy, run:
+>
+> ```powershell
+> powershell -ExecutionPolicy Bypass -File .\windows\install_shortcuts.ps1 -Launch
+> ```
+
+After creating the shortcuts, you can launch **Scyrox V6 Battery** anytime from
+the Start Menu search or the Desktop shortcut without a terminal window.
+
+#### Option 2: Launch directly from terminal
+
+```powershell
+# Background launch in the system tray (no console window):
+pythonw .\windows\scyrox_tray.py
+
+# Background launch with the floating battery capsule enabled:
+pythonw .\windows\scyrox_tray.py --floating
+
+# Custom polling interval (in seconds, default 10):
+pythonw .\windows\scyrox_tray.py --interval 15
+```
+
+You can also detach cleanly from PowerShell with `Start-Process`:
+
+```powershell
+Start-Process pythonw -ArgumentList 'windows\scyrox_tray.py'
 ```
 
 ### Controls
@@ -53,13 +94,18 @@ pythonw windows\scyrox_tray.py --floating
 
 ### Start with Windows
 
-Toggle **开机自动启动** in the tray context menu, or manage it via PowerShell:
+Toggle **开机自动启动** in the tray context menu, or manage startup registration
+(`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, pointing directly to
+`pythonw.exe`) via PowerShell:
 
 ```powershell
 .\windows\manage_autostart.ps1 -Enable
 .\windows\manage_autostart.ps1 -Status
 .\windows\manage_autostart.ps1 -Disable
 ```
+
+> If PowerShell blocks script execution, prefix with
+> `powershell -ExecutionPolicy Bypass -File .\windows\manage_autostart.ps1 -Enable`.
 
 ## Linux (KDE Plasma 6)
 
