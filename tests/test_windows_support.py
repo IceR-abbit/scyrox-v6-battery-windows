@@ -167,10 +167,10 @@ class WindowsUiTests(unittest.TestCase):
         normal = BatterySnapshot(connected=True, charging=False, level=75)
         offline = BatterySnapshot(connected=False)
 
-        self.assertEqual(capsule_palette(charging, light_theme=False)["fill"], 0xFF15803D)
+        self.assertEqual(capsule_palette(charging, light_theme=False)["fill"], 0xFF166534)
         self.assertEqual(capsule_palette(charging, light_theme=False)["outline"], 0xFF22C55E)
-        self.assertEqual(capsule_palette(low, light_theme=False)["fill"], 0xFFB91C1C)
-        self.assertEqual(capsule_palette(normal, light_theme=False)["fill"], 0xFF1D4ED8)
+        self.assertEqual(capsule_palette(low, light_theme=False)["fill"], 0xFF991B1B)
+        self.assertEqual(capsule_palette(normal, light_theme=False)["fill"], 0xFF3B4454)
         self.assertEqual(capsule_palette(offline, light_theme=True)["outline"], 0xFF6E7781)
 
         for snapshot in (charging, low, normal, offline):

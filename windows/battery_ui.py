@@ -188,23 +188,23 @@ def capsule_palette(
 
     if not snapshot.connected:
         outline = disabled_outline
-        fill = 0xFF14161A
+        fill = 0xFF101216
         text = 0xFFC9D1D9
     elif snapshot.charging:
         outline = charging_outline
-        fill = 0xFF15803D
+        fill = 0xFF166534
         text = 0xFFFFFFFF
     elif snapshot.level <= 15:
         outline = low_outline
-        fill = 0xFFB91C1C
+        fill = 0xFF991B1B
         text = 0xFFFFFFFF
     else:
         outline = normal_outline
-        fill = 0xFF1D4ED8
+        fill = 0xFF3B4454
         text = 0xFFFFFFFF
 
     return {
-        "interior": 0xFF14161A,
+        "interior": 0xFF101216,
         "outline": outline,
         "fill": fill,
         "text": text,

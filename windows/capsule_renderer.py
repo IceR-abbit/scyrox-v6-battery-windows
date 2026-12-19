@@ -15,6 +15,7 @@ SMOOTHING_MODE_ANTIALIAS = 4
 INTERPOLATION_HIGH_QUALITY_BICUBIC = 7
 PIXEL_OFFSET_MODE_HIGH_QUALITY = 4
 TEXT_RENDERING_ANTIALIAS_GRIDFIT = 3
+TEXT_RENDERING_ANTIALIAS = 4
 STRING_ALIGNMENT_CENTER = 1
 FONT_STYLE_BOLD = 1
 UNIT_PIXEL = 2
@@ -398,7 +399,7 @@ class GdiplusRenderer:
     def _create_font_family(self) -> ctypes.c_void_p:
         gp = self._gdiplus
         family = ctypes.c_void_p()
-        for name in ("Segoe UI Variable Display", "Segoe UI", "Arial"):
+        for name in ("Segoe UI", "Arial", "Segoe UI Variable Display"):
             if gp.GdipCreateFontFamilyFromName(name, None, ctypes.byref(family)) == 0:
                 return family
         gp.GdipGetGenericFontFamilySansSerif(ctypes.byref(family))
@@ -507,7 +508,31 @@ class GdiplusRenderer:
             gp.GdipCreateSolidFill(palette["text_filled"], ctypes.byref(brush_filled))
 
         text_rect = _RectF(x, y + body_h * 0.03, body_w, body_h)
+        shadow_brush = ctypes.c_void_p()
         try:
+            if unified_text_color is not None:
+                gp.GdipCreateSolidFill(0xC8000000, ctypes.byref(shadow_brush))
+                shadow_offset = max(0.8, body_h * 0.035)
+                for ox, oy in (
+                    (0.0, shadow_offset),
+                    (shadow_offset * 0.65, shadow_offset * 0.65),
+                    (-shadow_offset * 0.65, shadow_offset * 0.65),
+                ):
+                    shadow_rect = _RectF(
+                        x + ox,
+                        y + body_h * 0.03 + oy,
+                        body_w,
+                        body_h,
+                    )
+                    gp.GdipDrawString(
+                        graphics,
+                        label,
+                        -1,
+                        font,
+                        ctypes.byref(shadow_rect),
+                        string_format,
+                        shadow_brush,
+                    )
             gp.GdipDrawString(
                 graphics,
                 label,
@@ -537,6 +562,8 @@ class GdiplusRenderer:
                 )
                 gp.GdipResetClip(graphics)
         finally:
+            if shadow_brush.value:
+                gp.GdipDeleteBrush(shadow_brush)
             if brush_filled.value:
                 gp.GdipDeleteBrush(brush_filled)
             gp.GdipDeleteBrush(brush_unfilled)
@@ -579,7 +606,7 @@ class GdiplusRenderer:
             gp.GdipGraphicsClear(hi_graphics, 0x00000000)
             gp.GdipSetSmoothingMode(hi_graphics, SMOOTHING_MODE_ANTIALIAS)
             gp.GdipSetPixelOffsetMode(hi_graphics, PIXEL_OFFSET_MODE_HIGH_QUALITY)
-            gp.GdipSetTextRenderingHint(hi_graphics, TEXT_RENDERING_ANTIALIAS_GRIDFIT)
+            gp.GdipSetTextRenderingHint(hi_graphics, TEXT_RENDERING_ANTIALIAS)
 
             stroke_w = hi_size * 0.060
             cap_w = hi_size * 0.068
@@ -602,7 +629,7 @@ class GdiplusRenderer:
                 cap_gap=cap_gap,
                 stroke_w=stroke_w,
                 inner_pad=inner_pad,
-                font_scale=0.66,
+                font_scale=0.70,
                 interior_bg=palette["interior"],
                 unified_text_color=palette["text"],
             )
@@ -701,7 +728,7 @@ class GdiplusRenderer:
             gp.GdipGetImageGraphicsContext(bitmap, ctypes.byref(graphics))
             gp.GdipGraphicsClear(graphics, 0x00000000)
             gp.GdipSetSmoothingMode(graphics, SMOOTHING_MODE_ANTIALIAS)
-            gp.GdipSetTextRenderingHint(graphics, TEXT_RENDERING_ANTIALIAS_GRIDFIT)
+            gp.GdipSetTextRenderingHint(graphics, TEXT_RENDERING_ANTIALIAS)
 
             pill_inset = max(1.0, 1.0 * scale)
             pill_radius = (height - pill_inset * 2.0) / 2.0
@@ -753,7 +780,7 @@ class GdiplusRenderer:
                 cap_gap=cap_gap,
                 stroke_w=stroke_w,
                 inner_pad=inner_pad,
-                font_scale=0.60,
+                font_scale=0.68,
                 interior_bg=palette["interior"],
                 unified_text_color=palette["text"],
             )
