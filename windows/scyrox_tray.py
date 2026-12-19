@@ -77,10 +77,15 @@ NIF_ICON = 0x00000002
 NIF_TIP = 0x00000004
 
 WS_POPUP = 0x80000000
+WS_CHILD = 0x40000000
+WS_CLIPSIBLINGS = 0x04000000
 WS_EX_TOPMOST = 0x00000008
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
+
+GWL_STYLE = -16
+GWL_EXSTYLE = -20
 
 SW_HIDE = 0
 SW_SHOWNOACTIVATE = 4
@@ -88,6 +93,8 @@ SW_SHOWNOACTIVATE = 4
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+HWND_TOP = 0
 HWND_TOPMOST = -1
 HWND_NOTOPMOST = -2
 
@@ -355,6 +362,7 @@ class ScyroxTrayApp:
         self._floating_hovered = False
         self._menu_open = False
         self._taskbar_sync_active = False
+        self._taskbar_parent_hwnd: int = 0
         self._last_taskbar_pos: tuple[int, int] | None = None
         self._last_taskbar_height: int = 0
 
@@ -437,6 +445,27 @@ class ScyroxTrayApp:
 
         u.IsWindowVisible.argtypes = [wintypes.HWND]
         u.IsWindowVisible.restype = wintypes.BOOL
+
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = wintypes.BOOL
+
+        u.SetParent.argtypes = [wintypes.HWND, wintypes.HWND]
+        u.SetParent.restype = wintypes.HWND
+
+        u.GetParent.argtypes = [wintypes.HWND]
+        u.GetParent.restype = wintypes.HWND
+
+        self._set_window_long_ptr = getattr(u, "SetWindowLongPtrW", u.SetWindowLongW)
+        self._set_window_long_ptr.argtypes = [
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+        ]
+        self._set_window_long_ptr.restype = ctypes.c_ssize_t
+
+        self._get_window_long_ptr = getattr(u, "GetWindowLongPtrW", u.GetWindowLongW)
+        self._get_window_long_ptr.argtypes = [wintypes.HWND, ctypes.c_int]
+        self._get_window_long_ptr.restype = ctypes.c_ssize_t
 
         u.TrackMouseEvent.argtypes = [ctypes.POINTER(_TRACKMOUSEEVENT)]
         u.TrackMouseEvent.restype = wintypes.BOOL
@@ -789,18 +818,80 @@ class ScyroxTrayApp:
         try:
             state = ctypes.c_int(0)
             if self._shell32.SHQueryUserNotificationState(ctypes.byref(state)) == 0:
-                return state.value in (
-                    QUNS_BUSY,
-                    QUNS_RUNNING_D3D_FULL_SCREEN,
-                    QUNS_PRESENTATION_MODE,
-                )
+                return state.value == QUNS_RUNNING_D3D_FULL_SCREEN
         except AttributeError:
             pass
         return False
 
+    def _attach_to_taskbar(self, tray_wnd: int) -> bool:
+        """Parent the capsule window directly into Shell_TrayWnd so it stays visible
+        through Win+D, Alt+Tab, and taskbar clicks."""
+        if not self._floating_hwnd or not tray_wnd:
+            return False
+        if (
+            self._taskbar_parent_hwnd == tray_wnd
+            and self._user32.IsWindow(tray_wnd)
+            and int(self._user32.GetParent(self._floating_hwnd) or 0) == tray_wnd
+        ):
+            return True
+
+        style = int(self._get_window_long_ptr(self._floating_hwnd, GWL_STYLE))
+        new_style = (style & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS
+        self._set_window_long_ptr(self._floating_hwnd, GWL_STYLE, new_style)
+
+        ex_style = int(self._get_window_long_ptr(self._floating_hwnd, GWL_EXSTYLE))
+        new_ex_style = (ex_style & ~WS_EX_TOPMOST) | WS_EX_LAYERED | WS_EX_NOACTIVATE
+        self._set_window_long_ptr(self._floating_hwnd, GWL_EXSTYLE, new_ex_style)
+
+        self._user32.SetParent(self._floating_hwnd, tray_wnd)
+        attached = int(self._user32.GetParent(self._floating_hwnd) or 0) == tray_wnd
+        if attached:
+            self._taskbar_parent_hwnd = tray_wnd
+            self._user32.SetWindowPos(
+                self._floating_hwnd,
+                ctypes.c_void_p(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            )
+            return True
+
+        # Fallback: restore popup style if SetParent was rejected
+        self._detach_from_taskbar()
+        return False
+
+    def _detach_from_taskbar(self) -> None:
+        if not self._floating_hwnd:
+            self._taskbar_parent_hwnd = 0
+            return
+        if self._taskbar_parent_hwnd or int(
+            self._user32.GetParent(self._floating_hwnd) or 0
+        ):
+            self._user32.SetParent(self._floating_hwnd, None)
+        self._taskbar_parent_hwnd = 0
+
+        style = int(self._get_window_long_ptr(self._floating_hwnd, GWL_STYLE))
+        new_style = (style & ~(WS_CHILD | WS_CLIPSIBLINGS)) | WS_POPUP
+        self._set_window_long_ptr(self._floating_hwnd, GWL_STYLE, new_style)
+
+        ex_style = int(self._get_window_long_ptr(self._floating_hwnd, GWL_EXSTYLE))
+        new_ex_style = ex_style | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        self._set_window_long_ptr(self._floating_hwnd, GWL_EXSTYLE, new_ex_style)
+        self._user32.SetWindowPos(
+            self._floating_hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        )
+
     def _get_taskbar_geometry(
         self,
-    ) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
+    ) -> tuple[int, tuple[int, int, int, int], tuple[int, int, int, int] | None] | None:
         if self._is_fullscreen_active():
             return None
 
@@ -850,7 +941,7 @@ class ScyroxTrayApp:
                         int(nr.bottom),
                     )
 
-        return tb_tuple, notify_tuple
+        return tray_wnd, tb_tuple, notify_tuple
 
     def _sync_taskbar_timer(self) -> None:
         if not self._tray_hwnd:
@@ -878,26 +969,35 @@ class ScyroxTrayApp:
                 self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
             return
 
-        tb_rect, notify_rect = geometry
+        tray_wnd, tb_rect, notify_rect = geometry
+        if self._taskbar_parent_hwnd != tray_wnd:
+            self._update_floating_capsule()
+            return
+
         tb_height = tb_rect[3] - tb_rect[1]
         width, height = self._floating_size
         if width <= 0 or height <= 0 or tb_height != self._last_taskbar_height:
             self._update_floating_capsule()
             return
 
-        pos_x, pos_y = compute_taskbar_dock_position(
+        screen_x, screen_y = compute_taskbar_dock_position(
             tb_rect,
             notify_rect,
             width,
             height,
             self._settings.taskbar_offset_x,
         )
+        attached = self._taskbar_parent_hwnd == tray_wnd
+        pos_x = screen_x - tb_rect[0] if attached else screen_x
+        pos_y = screen_y - tb_rect[1] if attached else screen_y
+        z_target = ctypes.c_void_p(HWND_TOP if attached else HWND_TOPMOST)
+
         was_visible = bool(self._user32.IsWindowVisible(self._floating_hwnd))
         if not was_visible or self._last_taskbar_pos != (pos_x, pos_y):
             self._last_taskbar_pos = (pos_x, pos_y)
             self._user32.SetWindowPos(
                 self._floating_hwnd,
-                ctypes.c_void_p(HWND_TOPMOST),
+                z_target,
                 pos_x,
                 pos_y,
                 0,
@@ -907,10 +1007,10 @@ class ScyroxTrayApp:
             if not was_visible:
                 self._user32.ShowWindow(self._floating_hwnd, SW_SHOWNOACTIVATE)
         else:
-            # Keep docked capsule above the Windows 11 XAML taskbar after taskbar clicks.
+            # Keep child capsule above DesktopWindowContentBridge inside Shell_TrayWnd.
             self._user32.SetWindowPos(
                 self._floating_hwnd,
-                ctypes.c_void_p(HWND_TOPMOST),
+                z_target,
                 0,
                 0,
                 0,
@@ -926,6 +1026,7 @@ class ScyroxTrayApp:
         mode = self._settings.capsule_mode
         if mode == CAPSULE_MODE_HIDDEN:
             self._floating_hovered = False
+            self._detach_from_taskbar()
             self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
             return
 
@@ -938,7 +1039,8 @@ class ScyroxTrayApp:
             if geometry is None:
                 self._user32.ShowWindow(self._floating_hwnd, SW_HIDE)
                 return
-            tb_rect, notify_rect = geometry
+            tray_wnd, tb_rect, notify_rect = geometry
+            attached = self._attach_to_taskbar(tray_wnd)
             tb_height = tb_rect[3] - tb_rect[1]
             self._last_taskbar_height = tb_height
             light_taskbar = _read_windows_light_theme("SystemUsesLightTheme")
@@ -951,15 +1053,18 @@ class ScyroxTrayApp:
                 max_height=max(20, tb_height - 4),
             )
             self._floating_size = (width, height)
-            pos_x, pos_y = compute_taskbar_dock_position(
+            screen_x, screen_y = compute_taskbar_dock_position(
                 tb_rect,
                 notify_rect,
                 width,
                 height,
                 self._settings.taskbar_offset_x,
             )
+            pos_x = screen_x - tb_rect[0] if attached else screen_x
+            pos_y = screen_y - tb_rect[1] if attached else screen_y
             self._last_taskbar_pos = (pos_x, pos_y)
         else:
+            self._detach_from_taskbar()
             light_apps = _read_windows_light_theme("AppsUseLightTheme")
             hbitmap, width, height = self._renderer.render_floating_capsule(
                 snapshot,
@@ -1008,6 +1113,17 @@ class ScyroxTrayApp:
 
     def _apply_floating_topmost(self) -> None:
         if not self._floating_hwnd:
+            return
+        if self._taskbar_parent_hwnd:
+            self._user32.SetWindowPos(
+                self._floating_hwnd,
+                ctypes.c_void_p(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
             return
         should_topmost = (
             True if self._settings.dock_to_taskbar else self._settings.always_on_top
@@ -1160,6 +1276,7 @@ class ScyroxTrayApp:
             self._user32.KillTimer(self._tray_hwnd, TIMER_ID_TASKBAR_SYNC)
             self._taskbar_sync_active = False
         self._remove_tray_icon()
+        self._detach_from_taskbar()
         if self._floating_hwnd:
             self._user32.DestroyWindow(self._floating_hwnd)
             self._floating_hwnd = 0
@@ -1274,30 +1391,33 @@ class ScyroxTrayApp:
                     if self._settings.dock_to_taskbar:
                         geometry = self._get_taskbar_geometry()
                         if geometry is not None:
-                            tb_rect, notify_rect = geometry
+                            tray_wnd, tb_rect, notify_rect = geometry
                             width = self._floating_size[0]
-                            new_x = max(
+                            new_screen_x = max(
                                 tb_rect[0] + 4,
                                 min(
                                     self._drag_start_window[0] + dx,
                                     max(tb_rect[0], tb_rect[2] - width),
                                 ),
                             )
-                            new_y = self._drag_start_window[1]
+                            new_screen_y = self._drag_start_window[1]
                             anchor_edge = (
                                 notify_rect[0]
                                 if notify_rect is not None and notify_rect[0] > tb_rect[0]
                                 else tb_rect[2]
                             )
-                            self._settings.taskbar_offset_x = new_x - (
+                            self._settings.taskbar_offset_x = new_screen_x - (
                                 anchor_edge - width
                             )
-                            self._last_taskbar_pos = (new_x, new_y)
+                            attached = self._taskbar_parent_hwnd == tray_wnd
+                            rel_x = new_screen_x - tb_rect[0] if attached else new_screen_x
+                            rel_y = new_screen_y - tb_rect[1] if attached else new_screen_y
+                            self._last_taskbar_pos = (rel_x, rel_y)
                             self._user32.SetWindowPos(
                                 hwnd,
-                                ctypes.c_void_p(HWND_TOPMOST),
-                                new_x,
-                                new_y,
+                                ctypes.c_void_p(HWND_TOP if attached else HWND_TOPMOST),
+                                rel_x,
+                                rel_y,
                                 0,
                                 0,
                                 SWP_NOSIZE | SWP_NOACTIVATE,
@@ -1335,7 +1455,7 @@ class ScyroxTrayApp:
             self._dragging = False
             return 0
         if msg in (WM_RBUTTONUP, WM_CONTEXTMENU):
-            self._show_context_menu(hwnd)
+            self._show_context_menu(self._tray_hwnd or hwnd)
             return 0
         if msg == WM_DPICHANGED:
             self._update_floating_capsule()
@@ -1367,6 +1487,7 @@ class ScyroxTrayApp:
                 self._user32.DispatchMessageW(ctypes.byref(message))
             return 0
         finally:
+            self._detach_from_taskbar()
             self._remove_tray_icon()
             self._renderer.close()
             if mutex:
