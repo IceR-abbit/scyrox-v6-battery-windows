@@ -17,6 +17,8 @@ PIXEL_OFFSET_MODE_HIGH_QUALITY = 4
 TEXT_RENDERING_ANTIALIAS_GRIDFIT = 3
 TEXT_RENDERING_ANTIALIAS = 4
 STRING_ALIGNMENT_CENTER = 1
+STRING_FORMAT_FLAG_NO_WRAP = 0x00001000
+STRING_FORMAT_FLAG_NO_CLIP = 0x00004000
 FONT_STYLE_BOLD = 1
 UNIT_PIXEL = 2
 COMBINE_MODE_REPLACE = 0
@@ -485,9 +487,12 @@ class GdiplusRenderer:
         # Centered percentage label (unified color for tray, or split-color for floating)
         label = str(snapshot.level) if snapshot.connected else "--"
         if len(label) >= 3:
-            pixel_size = max(7.0, body_h * (font_scale * 0.84))
+            pixel_size = max(
+                7.0,
+                min(body_h * (font_scale * 0.84), body_w * 0.44),
+            )
         else:
-            pixel_size = max(7.0, body_h * font_scale)
+            pixel_size = max(7.0, min(body_h * font_scale, body_w * 0.68))
 
         family = self._create_font_family()
         font = ctypes.c_void_p()
@@ -500,7 +505,11 @@ class GdiplusRenderer:
         brush_unfilled = ctypes.c_void_p()
         brush_filled = ctypes.c_void_p()
         gp.GdipCreateFont(family, pixel_size, FONT_STYLE_BOLD, UNIT_PIXEL, ctypes.byref(font))
-        gp.GdipCreateStringFormat(0, 0, ctypes.byref(string_format))
+        gp.GdipCreateStringFormat(
+            STRING_FORMAT_FLAG_NO_WRAP | STRING_FORMAT_FLAG_NO_CLIP,
+            0,
+            ctypes.byref(string_format),
+        )
         gp.GdipSetStringFormatAlign(string_format, STRING_ALIGNMENT_CENTER)
         gp.GdipSetStringFormatLineAlign(string_format, STRING_ALIGNMENT_CENTER)
         gp.GdipCreateSolidFill(base_text_color, ctypes.byref(brush_unfilled))

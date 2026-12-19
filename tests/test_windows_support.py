@@ -280,7 +280,7 @@ class WindowsRendererTests(unittest.TestCase):
             for light_theme in (False, True):
                 for snapshot in (
                     BatterySnapshot(True, False, False, 89, 88, 89, 4055, "wireless", ""),
-                    BatterySnapshot(True, True, False, 99, 99, 99, 4110, "wired", ""),
+                    BatterySnapshot(True, True, False, 100, 100, 100, 4120, "wired", ""),
                     BatterySnapshot(True, False, False, 10, 10, 10, 3550, "wireless", ""),
                     BatterySnapshot(False, False, False, 0, 0, 0, 0, "", "鼠标未连接"),
                 ):
