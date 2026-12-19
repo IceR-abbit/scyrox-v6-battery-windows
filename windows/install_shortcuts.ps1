@@ -18,6 +18,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $trayScript = (Resolve-Path (Join-Path $PSScriptRoot 'scyrox_tray.py')).Path
+$iconCandidate = Join-Path $PSScriptRoot 'assets\scyrox_battery.ico'
+$iconPath = if (Test-Path $iconCandidate) { (Resolve-Path $iconCandidate).Path } else { $null }
 $shortcutName = 'Scyrox V6 Battery.lnk'
 
 function Resolve-PythonwPath {
@@ -109,6 +111,9 @@ try {
         $shortcut.WorkingDirectory = $PSScriptRoot
         $shortcut.Description = 'Scyrox V6 Battery Tray Indicator'
         $shortcut.WindowStyle = 7
+        if ($iconPath) {
+            $shortcut.IconLocation = "$iconPath,0"
+        }
         $shortcut.Save()
         Write-Output "Created shortcut: $path"
     }

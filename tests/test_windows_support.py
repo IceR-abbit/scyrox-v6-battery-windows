@@ -206,6 +206,34 @@ class WindowsAutostartTests(unittest.TestCase):
             self.assertEqual(command, f'"{pythonw_exe}" "{script.resolve()}"')
 
 
+class WindowsIconAssetTests(unittest.TestCase):
+    def test_bundled_ico_contains_expected_multi_resolution_frames(self) -> None:
+        import struct
+
+        ico_path = WINDOWS_DIRECTORY / "assets" / "scyrox_battery.ico"
+        self.assertTrue(ico_path.is_file(), "scyrox_battery.ico must exist")
+        data = ico_path.read_bytes()
+        reserved, icon_type, count = struct.unpack_from("<HHH", data, 0)
+        self.assertEqual(reserved, 0)
+        self.assertEqual(icon_type, 1)
+        self.assertGreaterEqual(count, 5)
+
+        sizes: list[int] = []
+        for idx in range(count):
+            width, height, _, _, _, bpp, byte_size, offset = struct.unpack_from(
+                "<BBBBHHII", data, 6 + idx * 16
+            )
+            dim = 256 if width == 0 else width
+            self.assertEqual(width, height)
+            self.assertEqual(bpp, 32)
+            self.assertGreater(byte_size, 0)
+            self.assertLessEqual(offset + byte_size, len(data))
+            sizes.append(dim)
+
+        for required in (16, 32, 48, 256):
+            self.assertIn(required, sizes)
+
+
 @unittest.skipUnless(sys.platform == "win32", "GDI+ renderer tests require Windows")
 class WindowsRendererTests(unittest.TestCase):
     def test_gdiplus_renders_tray_and_floating_capsule(self) -> None:
