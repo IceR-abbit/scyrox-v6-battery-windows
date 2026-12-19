@@ -96,7 +96,7 @@ Start-Process pythonw -ArgumentList 'windows\scyrox_tray.py --taskbar'
 - **Tray icon left-click**: refresh battery immediately
 - **Tray icon double-click**: toggle the taskbar-docked battery block (or hide active capsule)
 - **Tray icon or capsule right-click**: view detailed telemetry (connection mode, voltage, raw & estimated level, charging status), refresh, toggle **嵌入任务栏显示** (taskbar-docked wide block), toggle **显示桌面悬浮胶囊** (free-floating desktop pill), toggle always-on-top, toggle start with Windows, or exit
-- **Taskbar-docked capsule**: sits natively beside the system tray with a Windows 11 hover highlight, automatically hides during fullscreen apps/games or when the taskbar auto-hides, supports **horizontal dragging along the taskbar** to fine-tune position, and clicks to refresh
+- **Taskbar-docked capsule**: sits natively beside the system tray with a Windows 11 hover highlight, automatically hides during fullscreen apps/games or when the taskbar auto-hides, is **position-locked by default** (hold `Shift` + drag or uncheck **锁定任务栏位置** in the menu to slide it along the safe area left of the tray with magnetic snapping to the tray/left edge), and clicks to refresh
 - **Floating capsule**: drag anywhere on screen (position is remembered across restarts); click to refresh
 
 ### Start with Windows

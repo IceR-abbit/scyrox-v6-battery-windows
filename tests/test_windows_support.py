@@ -26,6 +26,7 @@ from battery_ui import (  # noqa: E402
     format_tray_tooltip,
     load_window_settings,
     save_window_settings,
+    snap_taskbar_x,
     tray_capsule_palette,
 )
 from win_autostart import build_autostart_command, resolve_pythonw_executable  # noqa: E402
@@ -221,7 +222,18 @@ class WindowsUiTests(unittest.TestCase):
         clamped_x, _ = compute_taskbar_dock_position(
             tb_rect, notify_rect, 100, 36, offset_x=-5000
         )
-        self.assertEqual(clamped_x, 4)
+        self.assertEqual(clamped_x, 8)
+
+        # Refuses to overlap TrayNotifyWnd on the right
+        right_clamped, _ = compute_taskbar_dock_position(
+            tb_rect, notify_rect, 100, 36, offset_x=500
+        )
+        self.assertEqual(right_clamped, 1576)
+
+        # Magnetically snaps near tray-left anchor (1572) and taskbar-left anchor (12)
+        self.assertEqual(snap_taskbar_x(1560, tb_rect, notify_rect, 100), 1572)
+        self.assertEqual(snap_taskbar_x(28, tb_rect, notify_rect, 100), 12)
+        self.assertEqual(snap_taskbar_x(900, tb_rect, notify_rect, 100), 900)
 
 
 class WindowsAutostartTests(unittest.TestCase):

@@ -24,6 +24,7 @@ from battery_ui import (  # noqa: E402
     CAPSULE_MODE_FLOATING,
     CAPSULE_MODE_HIDDEN,
     CAPSULE_MODE_TASKBAR,
+    DEFAULT_TASKBAR_OFFSET_X,
     BatterySnapshot,
     WindowSettings,
     compute_taskbar_dock_position,
@@ -31,6 +32,7 @@ from battery_ui import (  # noqa: E402
     format_tray_tooltip,
     load_window_settings,
     save_window_settings,
+    snap_taskbar_x,
 )
 from capsule_renderer import GdiplusRenderer  # noqa: E402
 from win_autostart import is_autostart_enabled, set_autostart_enabled  # noqa: E402
@@ -60,6 +62,7 @@ WM_APP_TRAY = WM_APP + 1
 WM_APP_BATTERY_UPDATED = WM_APP + 2
 
 TME_LEAVE = 0x00000002
+MK_SHIFT = 0x0004
 MONITOR_DEFAULTTONEAREST = 2
 QUNS_BUSY = 2
 QUNS_RUNNING_D3D_FULL_SCREEN = 3
@@ -135,6 +138,8 @@ TIMER_ID_TASKBAR_SYNC = 3
 
 CMD_REFRESH = 1001
 CMD_TOGGLE_TASKBAR = 1005
+CMD_TOGGLE_TASKBAR_LOCK = 1006
+CMD_RESET_TASKBAR_POS = 1007
 CMD_TOGGLE_FLOATING = 1002
 CMD_TOGGLE_TOPMOST = 1003
 CMD_TOGGLE_AUTOSTART = 1004
@@ -1192,6 +1197,28 @@ class ScyroxTrayApp:
                 "嵌入任务栏显示",
             )
 
+            lock_flags = MF_STRING | (
+                MF_CHECKED if self._settings.lock_taskbar_position else 0
+            )
+            if not self._settings.dock_to_taskbar:
+                lock_flags |= MF_GRAYED
+            self._user32.AppendMenuW(
+                menu,
+                lock_flags,
+                CMD_TOGGLE_TASKBAR_LOCK,
+                "锁定任务栏位置（按住 Shift 可临时拖动）",
+            )
+
+            reset_flags = MF_STRING | (
+                0 if self._settings.dock_to_taskbar else MF_GRAYED
+            )
+            self._user32.AppendMenuW(
+                menu,
+                reset_flags,
+                CMD_RESET_TASKBAR_POS,
+                "吸附回托盘左侧默认位置",
+            )
+
             floating_flags = MF_STRING | (
                 MF_CHECKED if self._settings.show_floating else 0
             )
@@ -1253,6 +1280,15 @@ class ScyroxTrayApp:
             self._trigger_refresh()
         elif command_id == CMD_TOGGLE_TASKBAR:
             self._settings.dock_to_taskbar = not self._settings.dock_to_taskbar
+            save_window_settings(self._settings)
+            self._update_floating_capsule()
+        elif command_id == CMD_TOGGLE_TASKBAR_LOCK:
+            self._settings.lock_taskbar_position = (
+                not self._settings.lock_taskbar_position
+            )
+            save_window_settings(self._settings)
+        elif command_id == CMD_RESET_TASKBAR_POS:
+            self._settings.taskbar_offset_x = DEFAULT_TASKBAR_OFFSET_X
             save_window_settings(self._settings)
             self._update_floating_capsule()
         elif command_id == CMD_TOGGLE_FLOATING:
@@ -1358,6 +1394,14 @@ class ScyroxTrayApp:
         lparam: int,
     ) -> int:
         if msg == WM_LBUTTONDOWN:
+            if (
+                self._settings.dock_to_taskbar
+                and self._settings.lock_taskbar_position
+                and not (wparam & MK_SHIFT)
+            ):
+                self._dragging = False
+                self._drag_moved = False
+                return 0
             cursor = _POINT()
             rect = _RECT()
             self._user32.GetCursorPos(ctypes.byref(cursor))
@@ -1393,12 +1437,11 @@ class ScyroxTrayApp:
                         if geometry is not None:
                             tray_wnd, tb_rect, notify_rect = geometry
                             width = self._floating_size[0]
-                            new_screen_x = max(
-                                tb_rect[0] + 4,
-                                min(
-                                    self._drag_start_window[0] + dx,
-                                    max(tb_rect[0], tb_rect[2] - width),
-                                ),
+                            new_screen_x = snap_taskbar_x(
+                                self._drag_start_window[0] + dx,
+                                tb_rect,
+                                notify_rect,
+                                width,
                             )
                             new_screen_y = self._drag_start_window[1]
                             anchor_edge = (
@@ -1443,12 +1486,15 @@ class ScyroxTrayApp:
                 if self._settings.dock_to_taskbar:
                     self._update_floating_capsule()
             return 0
-        if msg == WM_LBUTTONUP and self._dragging:
-            self._dragging = False
-            self._user32.ReleaseCapture()
-            if self._drag_moved:
-                save_window_settings(self._settings)
-            else:
+        if msg == WM_LBUTTONUP:
+            if self._dragging:
+                self._dragging = False
+                self._user32.ReleaseCapture()
+                if self._drag_moved:
+                    save_window_settings(self._settings)
+                else:
+                    self._trigger_refresh()
+            elif self._settings.dock_to_taskbar and self._settings.lock_taskbar_position:
                 self._trigger_refresh()
             return 0
         if msg == WM_CAPTURECHANGED:

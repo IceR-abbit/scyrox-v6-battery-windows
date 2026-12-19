@@ -61,13 +61,19 @@ VALID_CAPSULE_MODES = (
 )
 
 
+DEFAULT_TASKBAR_OFFSET_X = -8
+TASKBAR_LEFT_MARGIN = 12
+TASKBAR_SNAP_DISTANCE = 24
+
+
 @dataclass
 class WindowSettings:
     capsule_mode: str = CAPSULE_MODE_HIDDEN
     always_on_top: bool = True
     floating_x: int | None = None
     floating_y: int | None = None
-    taskbar_offset_x: int = -8
+    taskbar_offset_x: int = DEFAULT_TASKBAR_OFFSET_X
+    lock_taskbar_position: bool = True
 
     @property
     def show_floating(self) -> bool:
@@ -92,12 +98,54 @@ class WindowSettings:
             self.capsule_mode = CAPSULE_MODE_HIDDEN
 
 
+def taskbar_horizontal_bounds(
+    taskbar_rect: tuple[int, int, int, int],
+    notify_rect: tuple[int, int, int, int] | None,
+    widget_width: int,
+) -> tuple[int, int]:
+    """Return safe (min_x, max_x) on the taskbar without overlapping TrayNotifyWnd."""
+    tb_left, _, tb_right, _ = taskbar_rect
+    min_x = tb_left + 8
+    if notify_rect is not None and notify_rect[0] - widget_width - 4 >= min_x:
+        max_x = notify_rect[0] - widget_width - 4
+    else:
+        max_x = max(min_x, tb_right - widget_width - 4)
+    return min_x, max_x
+
+
+def snap_taskbar_x(
+    candidate_x: int,
+    taskbar_rect: tuple[int, int, int, int],
+    notify_rect: tuple[int, int, int, int] | None,
+    widget_width: int,
+    *,
+    snap_distance: int = TASKBAR_SNAP_DISTANCE,
+) -> int:
+    """Clamp and magnetically snap X to natural taskbar dock slots."""
+    tb_left, _, tb_right, _ = taskbar_rect
+    min_x, max_x = taskbar_horizontal_bounds(taskbar_rect, notify_rect, widget_width)
+    clamped = max(min_x, min(candidate_x, max_x))
+
+    right_anchor = (
+        notify_rect[0] - widget_width + DEFAULT_TASKBAR_OFFSET_X
+        if notify_rect is not None and notify_rect[0] > tb_left
+        else tb_right - widget_width + DEFAULT_TASKBAR_OFFSET_X
+    )
+    right_anchor = max(min_x, min(right_anchor, max_x))
+    left_anchor = max(min_x, min(tb_left + TASKBAR_LEFT_MARGIN, max_x))
+
+    for anchor in (right_anchor, left_anchor):
+        if abs(clamped - anchor) <= snap_distance:
+            return anchor
+    return clamped
+
+
 def compute_taskbar_dock_position(
     taskbar_rect: tuple[int, int, int, int],
     notify_rect: tuple[int, int, int, int] | None,
     widget_width: int,
     widget_height: int,
-    offset_x: int = -8,
+    offset_x: int = DEFAULT_TASKBAR_OFFSET_X,
 ) -> tuple[int, int]:
     """Compute screen (x, y) to dock a horizontal widget onto the Windows taskbar."""
     tb_left, tb_top, tb_right, tb_bottom = taskbar_rect
@@ -109,8 +157,8 @@ def compute_taskbar_dock_position(
     else:
         anchor_x = tb_right - widget_width + offset_x
 
-    max_x = max(tb_left, tb_right - widget_width)
-    x = max(tb_left + 4, min(anchor_x, max_x))
+    min_x, max_x = taskbar_horizontal_bounds(taskbar_rect, notify_rect, widget_width)
+    x = max(min_x, min(anchor_x, max_x))
     return x, y
 
 
@@ -154,8 +202,9 @@ def load_window_settings(path: Path | None = None) -> WindowSettings:
             taskbar_offset_x=(
                 int(taskbar_offset_x)
                 if isinstance(taskbar_offset_x, (int, float))
-                else -8
+                else DEFAULT_TASKBAR_OFFSET_X
             ),
+            lock_taskbar_position=bool(data.get("lock_taskbar_position", True)),
         )
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return WindowSettings()
@@ -177,6 +226,7 @@ def save_window_settings(
                 "floating_x": settings.floating_x,
                 "floating_y": settings.floating_y,
                 "taskbar_offset_x": settings.taskbar_offset_x,
+                "lock_taskbar_position": settings.lock_taskbar_position,
             },
             separators=(",", ":"),
         ),
