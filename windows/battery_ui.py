@@ -201,3 +201,49 @@ def capsule_palette(
         "pill_bg": pill_bg,
         "pill_border": pill_border,
     }
+
+
+def tray_capsule_palette(
+    snapshot: BatterySnapshot,
+    *,
+    light_theme: bool,
+) -> dict[str, int]:
+    """Return high-contrast 0xAARRGGBB colors for the compact Windows tray icon.
+
+    Uses an opaque dark interior with deep saturated progress fills and unified
+    pure-white digits so numbers never blend into the taskbar background.
+    """
+    if light_theme:
+        normal_outline = 0xFF24292F
+        disabled_outline = 0xFF6E7781
+        charging_outline = 0xFF15803D
+        low_outline = 0xFFDC2626
+    else:
+        normal_outline = 0xFFE5E7EB
+        disabled_outline = 0xFF8B949E
+        charging_outline = 0xFF22C55E
+        low_outline = 0xFFEF4444
+
+    if not snapshot.connected:
+        outline = disabled_outline
+        fill = 0xFF14161A
+        text = 0xFFC9D1D9
+    elif snapshot.charging:
+        outline = charging_outline
+        fill = 0xFF15803D
+        text = 0xFFFFFFFF
+    elif snapshot.level <= 15:
+        outline = low_outline
+        fill = 0xFFB91C1C
+        text = 0xFFFFFFFF
+    else:
+        outline = normal_outline
+        fill = 0xFF1D4ED8
+        text = 0xFFFFFFFF
+
+    return {
+        "interior": 0xFF14161A,
+        "outline": outline,
+        "fill": fill,
+        "text": text,
+    }

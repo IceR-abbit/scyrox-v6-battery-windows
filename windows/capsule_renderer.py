@@ -6,7 +6,7 @@ import ctypes
 import math
 from ctypes import wintypes
 
-from battery_ui import BatterySnapshot, capsule_palette
+from battery_ui import BatterySnapshot, capsule_palette, tray_capsule_palette
 
 
 PIXEL_FORMAT_32BPP_ARGB = 0x0026200A
@@ -419,9 +419,23 @@ class GdiplusRenderer:
         stroke_w: float,
         inner_pad: float,
         font_scale: float = 0.60,
+        interior_bg: int | None = None,
+        unified_text_color: int | None = None,
     ) -> None:
         gp = self._gdiplus
         radius = body_h * 0.27
+
+        # Optional opaque interior backdrop (isolates tray icon from taskbar color)
+        if interior_bg is not None:
+            self._fill_rounded_rect(
+                graphics,
+                x,
+                y,
+                body_w,
+                body_h,
+                radius,
+                interior_bg,
+            )
 
         # Outer capsule border
         self._stroke_rounded_rect(
@@ -467,7 +481,7 @@ class GdiplusRenderer:
                 palette["fill"],
             )
 
-        # Centered percentage label with split-color clip over filled portion
+        # Centered percentage label (unified color for tray, or split-color for floating)
         label = str(snapshot.level) if snapshot.connected else "--"
         if len(label) >= 3:
             pixel_size = max(7.0, body_h * (font_scale * 0.84))
@@ -477,14 +491,20 @@ class GdiplusRenderer:
         family = self._create_font_family()
         font = ctypes.c_void_p()
         string_format = ctypes.c_void_p()
+        base_text_color = (
+            unified_text_color
+            if unified_text_color is not None
+            else palette["text_unfilled"]
+        )
         brush_unfilled = ctypes.c_void_p()
         brush_filled = ctypes.c_void_p()
         gp.GdipCreateFont(family, pixel_size, FONT_STYLE_BOLD, UNIT_PIXEL, ctypes.byref(font))
         gp.GdipCreateStringFormat(0, 0, ctypes.byref(string_format))
         gp.GdipSetStringFormatAlign(string_format, STRING_ALIGNMENT_CENTER)
         gp.GdipSetStringFormatLineAlign(string_format, STRING_ALIGNMENT_CENTER)
-        gp.GdipCreateSolidFill(palette["text_unfilled"], ctypes.byref(brush_unfilled))
-        gp.GdipCreateSolidFill(palette["text_filled"], ctypes.byref(brush_filled))
+        gp.GdipCreateSolidFill(base_text_color, ctypes.byref(brush_unfilled))
+        if unified_text_color is None:
+            gp.GdipCreateSolidFill(palette["text_filled"], ctypes.byref(brush_filled))
 
         text_rect = _RectF(x, y + body_h * 0.03, body_w, body_h)
         try:
@@ -497,7 +517,7 @@ class GdiplusRenderer:
                 string_format,
                 brush_unfilled,
             )
-            if fill_w > 0.5:
+            if unified_text_color is None and fill_w > 0.5:
                 gp.GdipSetClipRect(
                     graphics,
                     fill_area_x,
@@ -517,7 +537,8 @@ class GdiplusRenderer:
                 )
                 gp.GdipResetClip(graphics)
         finally:
-            gp.GdipDeleteBrush(brush_filled)
+            if brush_filled.value:
+                gp.GdipDeleteBrush(brush_filled)
             gp.GdipDeleteBrush(brush_unfilled)
             gp.GdipDeleteStringFormat(string_format)
             gp.GdipDeleteFont(font)
@@ -530,14 +551,10 @@ class GdiplusRenderer:
         size: int = 32,
         light_theme: bool = False,
     ) -> int:
-        """Render a large, centered, supersampled battery capsule to a 32-bit ARGB HICON."""
+        """Render a large, high-contrast battery capsule to a 32-bit ARGB HICON."""
         size = max(16, min(128, int(size)))
         gp = self._gdiplus
-        palette = dict(capsule_palette(snapshot, light_theme=light_theme))
-        if snapshot.charging:
-            # Use a clean green outline/cap while charging instead of a tiny top bolt.
-            palette["outline"] = palette["fill"]
-            palette["text_unfilled"] = palette["fill"]
+        palette = tray_capsule_palette(snapshot, light_theme=light_theme)
 
         # Render at 4x resolution and bicubic-downsample to exact taskbar size for crispness.
         hi_size = size * 4
@@ -571,7 +588,7 @@ class GdiplusRenderer:
             body_w = hi_size - margin_x - cap_w - cap_gap - hi_size * 0.012
             body_h = hi_size * 0.74
             body_y = (hi_size - body_h) / 2.0
-            inner_pad = stroke_w * 1.25
+            inner_pad = stroke_w * 1.15
 
             self._draw_capsule(
                 hi_graphics,
@@ -586,6 +603,8 @@ class GdiplusRenderer:
                 stroke_w=stroke_w,
                 inner_pad=inner_pad,
                 font_scale=0.66,
+                interior_bg=palette["interior"],
+                unified_text_color=palette["text"],
             )
 
             status = gp.GdipCreateBitmapFromScan0(

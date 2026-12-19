@@ -22,6 +22,7 @@ from battery_ui import (  # noqa: E402
     format_tray_tooltip,
     load_window_settings,
     save_window_settings,
+    tray_capsule_palette,
 )
 from win_autostart import build_autostart_command, resolve_pythonw_executable  # noqa: E402
 
@@ -170,6 +171,13 @@ class WindowsUiTests(unittest.TestCase):
         self.assertEqual(capsule_palette(low, light_theme=False)["fill"], 0xFFEF4444)
         self.assertEqual(capsule_palette(normal, light_theme=False)["fill"], 0xFFF3F4F6)
         self.assertEqual(capsule_palette(offline, light_theme=True)["outline"], 0xFF8C959F)
+
+        tray_charging = tray_capsule_palette(charging, light_theme=False)
+        self.assertEqual(tray_charging["interior"], 0xFF14161A)
+        self.assertEqual(tray_charging["fill"], 0xFF15803D)
+        self.assertEqual(tray_charging["text"], 0xFFFFFFFF)
+        self.assertEqual(tray_capsule_palette(normal, light_theme=True)["text"], 0xFFFFFFFF)
+        self.assertEqual(tray_capsule_palette(low, light_theme=False)["fill"], 0xFFB91C1C)
 
     def test_window_settings_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
