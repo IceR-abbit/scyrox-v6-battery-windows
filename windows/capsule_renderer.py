@@ -12,6 +12,8 @@ from battery_ui import BatterySnapshot, capsule_palette
 PIXEL_FORMAT_32BPP_ARGB = 0x0026200A
 PIXEL_FORMAT_32BPP_PARGB = 0x000E200B
 SMOOTHING_MODE_ANTIALIAS = 4
+INTERPOLATION_HIGH_QUALITY_BICUBIC = 7
+PIXEL_OFFSET_MODE_HIGH_QUALITY = 4
 TEXT_RENDERING_ANTIALIAS_GRIDFIT = 3
 STRING_ALIGNMENT_CENTER = 1
 FONT_STYLE_BOLD = 1
@@ -134,8 +136,24 @@ class GdiplusRenderer:
         gp.GdipSetSmoothingMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gp.GdipSetSmoothingMode.restype = ctypes.c_int
 
+        gp.GdipSetInterpolationMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        gp.GdipSetInterpolationMode.restype = ctypes.c_int
+
+        gp.GdipSetPixelOffsetMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        gp.GdipSetPixelOffsetMode.restype = ctypes.c_int
+
         gp.GdipSetTextRenderingHint.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gp.GdipSetTextRenderingHint.restype = ctypes.c_int
+
+        gp.GdipDrawImageRectI.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        gp.GdipDrawImageRectI.restype = ctypes.c_int
 
         gp.GdipCreateSolidFill.argtypes = [
             ctypes.c_uint32,
@@ -512,55 +530,51 @@ class GdiplusRenderer:
         size: int = 32,
         light_theme: bool = False,
     ) -> int:
-        """Render the battery capsule to a 32-bit ARGB HICON."""
+        """Render a large, centered, supersampled battery capsule to a 32-bit ARGB HICON."""
         size = max(16, min(128, int(size)))
         gp = self._gdiplus
-        palette = capsule_palette(snapshot, light_theme=light_theme)
+        palette = dict(capsule_palette(snapshot, light_theme=light_theme))
+        if snapshot.charging:
+            # Use a clean green outline/cap while charging instead of a tiny top bolt.
+            palette["outline"] = palette["fill"]
+            palette["text_unfilled"] = palette["fill"]
 
-        bitmap = ctypes.c_void_p()
+        # Render at 4x resolution and bicubic-downsample to exact taskbar size for crispness.
+        hi_size = size * 4
+        hi_bitmap = ctypes.c_void_p()
         status = gp.GdipCreateBitmapFromScan0(
-            size,
-            size,
+            hi_size,
+            hi_size,
             0,
             PIXEL_FORMAT_32BPP_ARGB,
             None,
-            ctypes.byref(bitmap),
+            ctypes.byref(hi_bitmap),
         )
         if status != 0:
             raise OSError(f"GdipCreateBitmapFromScan0 failed: {status}")
 
-        graphics = ctypes.c_void_p()
+        out_bitmap = ctypes.c_void_p()
+        hi_graphics = ctypes.c_void_p()
+        out_graphics = ctypes.c_void_p()
         hicon = wintypes.HICON(0)
         try:
-            gp.GdipGetImageGraphicsContext(bitmap, ctypes.byref(graphics))
-            gp.GdipGraphicsClear(graphics, 0x00000000)
-            gp.GdipSetSmoothingMode(graphics, SMOOTHING_MODE_ANTIALIAS)
-            gp.GdipSetTextRenderingHint(graphics, TEXT_RENDERING_ANTIALIAS_GRIDFIT)
+            gp.GdipGetImageGraphicsContext(hi_bitmap, ctypes.byref(hi_graphics))
+            gp.GdipGraphicsClear(hi_graphics, 0x00000000)
+            gp.GdipSetSmoothingMode(hi_graphics, SMOOTHING_MODE_ANTIALIAS)
+            gp.GdipSetPixelOffsetMode(hi_graphics, PIXEL_OFFSET_MODE_HIGH_QUALITY)
+            gp.GdipSetTextRenderingHint(hi_graphics, TEXT_RENDERING_ANTIALIAS_GRIDFIT)
 
-            stroke_w = max(1.4, size * 0.055)
-            cap_w = max(2.0, size * 0.075)
-            cap_gap = max(1.2, size * 0.04)
-            margin_x = max(1.0, size * 0.03)
-            body_w = size - margin_x * 2.0 - cap_w - cap_gap
-            body_h = size * 0.58
-            body_y = (size - body_h) / 2.0
-            if snapshot.charging:
-                # Shift slightly down to leave room for a crisp green charging bolt badge above.
-                body_y = size * 0.34
-                bolt_h = size * 0.28
-                bolt_w = bolt_h * 0.78
-                self._draw_bolt(
-                    graphics,
-                    (size - bolt_w) / 2.0,
-                    size * 0.02,
-                    bolt_w,
-                    bolt_h,
-                    palette["bolt"],
-                )
+            stroke_w = hi_size * 0.060
+            cap_w = hi_size * 0.068
+            cap_gap = hi_size * 0.030
+            margin_x = stroke_w * 0.60
+            body_w = hi_size - margin_x - cap_w - cap_gap - hi_size * 0.012
+            body_h = hi_size * 0.74
+            body_y = (hi_size - body_h) / 2.0
+            inner_pad = stroke_w * 1.25
 
-            inner_pad = max(2.0, stroke_w * 1.45)
             self._draw_capsule(
-                graphics,
+                hi_graphics,
                 snapshot,
                 palette,
                 x=margin_x,
@@ -571,17 +585,41 @@ class GdiplusRenderer:
                 cap_gap=cap_gap,
                 stroke_w=stroke_w,
                 inner_pad=inner_pad,
-                font_scale=0.64,
+                font_scale=0.66,
             )
 
-            status = gp.GdipCreateHICONFromBitmap(bitmap, ctypes.byref(hicon))
+            status = gp.GdipCreateBitmapFromScan0(
+                size,
+                size,
+                0,
+                PIXEL_FORMAT_32BPP_ARGB,
+                None,
+                ctypes.byref(out_bitmap),
+            )
+            if status != 0:
+                raise OSError(f"GdipCreateBitmapFromScan0 failed: {status}")
+
+            gp.GdipGetImageGraphicsContext(out_bitmap, ctypes.byref(out_graphics))
+            gp.GdipGraphicsClear(out_graphics, 0x00000000)
+            gp.GdipSetSmoothingMode(out_graphics, SMOOTHING_MODE_ANTIALIAS)
+            gp.GdipSetInterpolationMode(
+                out_graphics, INTERPOLATION_HIGH_QUALITY_BICUBIC
+            )
+            gp.GdipSetPixelOffsetMode(out_graphics, PIXEL_OFFSET_MODE_HIGH_QUALITY)
+            gp.GdipDrawImageRectI(out_graphics, hi_bitmap, 0, 0, size, size)
+
+            status = gp.GdipCreateHICONFromBitmap(out_bitmap, ctypes.byref(hicon))
             if status != 0 or not hicon.value:
                 raise OSError(f"GdipCreateHICONFromBitmap failed: {status}")
             return int(hicon.value)
         finally:
-            if graphics.value:
-                gp.GdipDeleteGraphics(graphics)
-            gp.GdipDisposeImage(bitmap)
+            if out_graphics.value:
+                gp.GdipDeleteGraphics(out_graphics)
+            if hi_graphics.value:
+                gp.GdipDeleteGraphics(hi_graphics)
+            if out_bitmap.value:
+                gp.GdipDisposeImage(out_bitmap)
+            gp.GdipDisposeImage(hi_bitmap)
 
     def render_floating_capsule(
         self,

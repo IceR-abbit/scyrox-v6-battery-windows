@@ -537,7 +537,7 @@ class ScyroxTrayApp:
 
     def _tray_icon_size(self) -> int:
         small_icon = int(self._user32.GetSystemMetrics(SM_CXSMICON))
-        return max(32, min(64, small_icon * 2 if small_icon > 0 else 32))
+        return max(16, min(64, small_icon if small_icon > 0 else 32))
 
     def _create_windows(self) -> None:
         tray_class = _WNDCLASSEXW()
