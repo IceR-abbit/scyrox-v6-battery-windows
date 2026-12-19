@@ -326,57 +326,50 @@ def _draw_master_artwork(gp, size: int = 1024):
     gp.GdipDeletePath(stripe1)
     gp.GdipDeleteBrush(accent_brush)
 
-    # 4. Scyrox-inspired sharp geometric "S" emblem
-    # Point-symmetric around (0.50, 0.425) with a crisp diagonal energy split
-    # so it reads unmistakably as both the Scyrox "S" and a power/bolt mark.
-    cx, cy = 0.50, 0.425
-
-    def mirror_180(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        return [(2.0 * cx - x, 2.0 * cy - y) for x, y in pts]
-
+    # 4. Authentic Scyrox-style lightning "S" emblem
+    # Modeled directly after the oversized lead "S" in the official SCYROX
+    # wordmark: steeply ascending spear-like upper blade, pinched angular waist,
+    # diagonal downward slash, and sharp upward-notched bottom-left barb.
     def scale_pts(
         norm_pts: list[tuple[float, float]], dx: float = 0.0, dy: float = 0.0
     ):
         return [(x * s + dx, y * s + dy) for x, y in norm_pts]
 
-    # Upper blade of the geometric S (top bar -> slanted left leg -> center bar)
-    # Mirroring around (0.50, 0.425) leaves a clean parallel diagonal split in the middle.
-    s_upper = [
-        (0.320, 0.175),
-        (0.755, 0.175),
-        (0.700, 0.275),
-        (0.390, 0.275),
-        (0.335, 0.375),
-        (0.510, 0.375),
-        (0.455, 0.475),
-        (0.255, 0.475),
-        (0.210, 0.395),
+    scyrox_s = [
+        (0.185, 0.365),  # mid-left outer tip
+        (0.820, 0.140),  # upper-right spear peak
+        (0.768, 0.235),  # upper-right beveled return
+        (0.385, 0.362),  # inner-left upper waist
+        (0.700, 0.412),  # mid-right upper shoulder
+        (0.662, 0.502),  # mid-right lower elbow
+        (0.195, 0.700),  # bottom-left dagger tip
+        (0.220, 0.602),  # signature upward barb tip
+        (0.250, 0.630),  # inner barb notch
+        (0.562, 0.480),  # inner-right lower waist
+        (0.220, 0.425),  # mid-left lower bevel
     ]
-    s_lower = mirror_180(s_upper)
 
-    # Crisp dark shadow under the S mark for depth
+    # Crisp dark drop shadow under the S mark for depth
     s_shadow_brush = ctypes.c_void_p()
     gp.GdipCreateSolidFill(0x78000000, ctypes.byref(s_shadow_brush))
-    for poly in (s_upper, s_lower):
-        p = _polygon_path(gp, scale_pts(poly, dy=s * 0.018))
-        gp.GdipFillPath(graphics, s_shadow_brush, p)
-        gp.GdipDeletePath(p)
+    shadow_poly = _polygon_path(gp, scale_pts(scyrox_s, dy=s * 0.020))
+    gp.GdipFillPath(graphics, s_shadow_brush, shadow_poly)
+    gp.GdipDeletePath(shadow_poly)
     gp.GdipDeleteBrush(s_shadow_brush)
 
-    # Signature Scyrox Neon Volt gradient (#EEFF41 -> #C8F700)
+    # Signature Scyrox Neon Lime-Yellow (#E3FF0A -> #C9F500)
     volt_brush = ctypes.c_void_p()
     gp.GdipCreateLineBrush(
-        ctypes.byref(_PointF(s * 0.22, s * 0.17)),
-        ctypes.byref(_PointF(s * 0.78, s * 0.68)),
-        0xFFF0FF42,
-        0xFFC4F500,
+        ctypes.byref(_PointF(s * 0.18, s * 0.14)),
+        ctypes.byref(_PointF(s * 0.82, s * 0.71)),
+        0xFFE6FF14,
+        0xFFC8F500,
         WRAP_MODE_TILE_FLIP_XY,
         ctypes.byref(volt_brush),
     )
-    for poly in (s_upper, s_lower):
-        p = _polygon_path(gp, scale_pts(poly))
-        gp.GdipFillPath(graphics, volt_brush, p)
-        gp.GdipDeletePath(p)
+    s_poly = _polygon_path(gp, scale_pts(scyrox_s))
+    gp.GdipFillPath(graphics, volt_brush, s_poly)
+    gp.GdipDeletePath(s_poly)
     gp.GdipDeleteBrush(volt_brush)
 
     # 5. Sleek horizontal battery capsule indicator centered at the bottom
