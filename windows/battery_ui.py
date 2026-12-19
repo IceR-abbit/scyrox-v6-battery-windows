@@ -166,63 +166,25 @@ def capsule_palette(
     *,
     light_theme: bool,
 ) -> dict[str, int]:
-    """Return 0xAARRGGBB ARGB colors matching BatteryCapsule.qml semantics."""
-    if light_theme:
-        fg = 0xFF1F2328
-        fg_disabled = 0xFF8C959F
-        bg = 0xFFF6F8FA
-        pill_bg = 0xEBF3F4F6
-        pill_border = 0x331F2328
-        positive = 0xFF16A34A
-        negative = 0xFFDC2626
-    else:
-        fg = 0xFFF3F4F6
-        fg_disabled = 0xFF7D8590
-        bg = 0xFF181A1F
-        pill_bg = 0xE620232A
-        pill_border = 0x33FFFFFF
-        positive = 0xFF22C55E
-        negative = 0xFFEF4444
+    """Return unified high-contrast 0xAARRGGBB colors for tray & floating capsules.
 
-    outline = fg if snapshot.connected else fg_disabled
-    if snapshot.charging:
-        fill = positive
-    elif snapshot.connected and snapshot.level <= 15:
-        fill = negative
-    else:
-        fill = fg
-
-    return {
-        "outline": outline,
-        "fill": fill,
-        "text_unfilled": outline,
-        "text_filled": bg,
-        "bolt": positive,
-        "pill_bg": pill_bg,
-        "pill_border": pill_border,
-    }
-
-
-def tray_capsule_palette(
-    snapshot: BatterySnapshot,
-    *,
-    light_theme: bool,
-) -> dict[str, int]:
-    """Return high-contrast 0xAARRGGBB colors for the compact Windows tray icon.
-
-    Uses an opaque dark interior with deep saturated progress fills and unified
-    pure-white digits so numbers never blend into the taskbar background.
+    Uses an opaque dark battery interior with deep saturated progress fills and
+    unified pure-white digits so numbers remain sharp on every background.
     """
     if light_theme:
         normal_outline = 0xFF24292F
         disabled_outline = 0xFF6E7781
         charging_outline = 0xFF15803D
         low_outline = 0xFFDC2626
+        pill_bg = 0xEBF3F4F6
+        pill_border = 0x331F2328
     else:
         normal_outline = 0xFFE5E7EB
         disabled_outline = 0xFF8B949E
         charging_outline = 0xFF22C55E
         low_outline = 0xFFEF4444
+        pill_bg = 0xE61C1F26
+        pill_border = 0x33FFFFFF
 
     if not snapshot.connected:
         outline = disabled_outline
@@ -246,4 +208,18 @@ def tray_capsule_palette(
         "outline": outline,
         "fill": fill,
         "text": text,
+        "text_unfilled": text,
+        "text_filled": text,
+        "bolt": charging_outline,
+        "pill_bg": pill_bg,
+        "pill_border": pill_border,
     }
+
+
+def tray_capsule_palette(
+    snapshot: BatterySnapshot,
+    *,
+    light_theme: bool,
+) -> dict[str, int]:
+    """Return the shared high-contrast palette used by the Windows tray icon."""
+    return capsule_palette(snapshot, light_theme=light_theme)

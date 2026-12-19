@@ -167,17 +167,18 @@ class WindowsUiTests(unittest.TestCase):
         normal = BatterySnapshot(connected=True, charging=False, level=75)
         offline = BatterySnapshot(connected=False)
 
-        self.assertEqual(capsule_palette(charging, light_theme=False)["fill"], 0xFF22C55E)
-        self.assertEqual(capsule_palette(low, light_theme=False)["fill"], 0xFFEF4444)
-        self.assertEqual(capsule_palette(normal, light_theme=False)["fill"], 0xFFF3F4F6)
-        self.assertEqual(capsule_palette(offline, light_theme=True)["outline"], 0xFF8C959F)
+        self.assertEqual(capsule_palette(charging, light_theme=False)["fill"], 0xFF15803D)
+        self.assertEqual(capsule_palette(charging, light_theme=False)["outline"], 0xFF22C55E)
+        self.assertEqual(capsule_palette(low, light_theme=False)["fill"], 0xFFB91C1C)
+        self.assertEqual(capsule_palette(normal, light_theme=False)["fill"], 0xFF1D4ED8)
+        self.assertEqual(capsule_palette(offline, light_theme=True)["outline"], 0xFF6E7781)
 
-        tray_charging = tray_capsule_palette(charging, light_theme=False)
-        self.assertEqual(tray_charging["interior"], 0xFF14161A)
-        self.assertEqual(tray_charging["fill"], 0xFF15803D)
-        self.assertEqual(tray_charging["text"], 0xFFFFFFFF)
-        self.assertEqual(tray_capsule_palette(normal, light_theme=True)["text"], 0xFFFFFFFF)
-        self.assertEqual(tray_capsule_palette(low, light_theme=False)["fill"], 0xFFB91C1C)
+        for snapshot in (charging, low, normal, offline):
+            for light_theme in (False, True):
+                self.assertEqual(
+                    capsule_palette(snapshot, light_theme=light_theme),
+                    tray_capsule_palette(snapshot, light_theme=light_theme),
+                )
 
     def test_window_settings_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

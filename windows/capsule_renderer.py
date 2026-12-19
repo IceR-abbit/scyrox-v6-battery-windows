@@ -754,6 +754,8 @@ class GdiplusRenderer:
                 stroke_w=stroke_w,
                 inner_pad=inner_pad,
                 font_scale=0.60,
+                interior_bg=palette["interior"],
+                unified_text_color=palette["text"],
             )
             return int(hbitmap), width, height
         except Exception:
